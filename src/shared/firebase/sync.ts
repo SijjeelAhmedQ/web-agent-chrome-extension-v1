@@ -46,10 +46,21 @@ export function cloudConfig(config: AppConfig): string {
 export function withLocal(remote: Omit<AppConfig, 'knowledgeBases'>, local: AppConfig): AppConfig {
   const key = new Map(local.providers.map((p) => [p.id, p]));
   const tool = new Map(local.customTools.map((t) => [t.id, t]));
+  // This browser's connection for a cloud one: the same id, else the same kind at the same address (another browser
+  // made its own OpenRouter connection, with another id — its key was lost when only ids were matched).
+  const mine = (p: AppConfig['providers'][number]) =>
+    key.get(p.id) ?? local.providers.find((l) => l.apiKey && l.preset === p.preset && l.baseUrl.replace(/\/+$/, '') === p.baseUrl.replace(/\/+$/, ''));
+  const fromCloud = remote.providers.map((p) => {
+    const m = mine(p);
+    return { ...p, apiKey: m?.apiKey ?? '', ...(m?.headroomToken ? { headroomToken: m.headroomToken } : {}) };
+  });
+  // A connection only this browser has (with its key): kept, never dropped by what came down.
+  const used = new Set(remote.providers.map((p) => mine(p)?.id).filter(Boolean));
+  const onlyHere = local.providers.filter((l) => !remote.providers.some((p) => p.id === l.id) && !used.has(l.id));
   const merged = {
     ...remote,
     knowledgeBases: local.knowledgeBases,
-    providers: remote.providers.map((p) => ({ ...p, apiKey: key.get(p.id)?.apiKey ?? '', ...(key.get(p.id)?.headroomToken ? { headroomToken: key.get(p.id)!.headroomToken } : {}) })),
+    providers: [...fromCloud, ...onlyHere],
     customTools: remote.customTools.map((t) => ({ ...t, headers: tool.get(t.id)?.headers ?? '' })),
     settings: { ...remote.settings, ...(remote.settings?.voice ? { voice: { ...remote.settings.voice, key: local.settings.voice?.key ?? '' } } : {}) },
   } as AppConfig;

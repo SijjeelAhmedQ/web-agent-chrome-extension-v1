@@ -17,6 +17,20 @@ describe('the cloud copy of the setup', () => {
     expect(back.providers.find((p) => p.id === 'p1')?.apiKey).toBe('sk-or-secret');
   });
 
+  it('keeps this browser’s key when the cloud’s connection has another id, and a connection only here', () => {
+    const local = normalizeConfig({});
+    const base = local.providers[0] ?? ({ preset: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1', kind: 'openai', name: 'OpenRouter', defaultModel: 'x', createdAt: 0 } as never);
+    local.providers = [
+      { ...base, id: 'mine', preset: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1', apiKey: 'sk-or-mine' } as never,
+      { ...base, id: 'ollama-here', preset: 'ollama', baseUrl: 'http://localhost:11434', apiKey: 'k2' } as never,
+    ];
+    const remote = JSON.parse(cloudConfig({ ...local, providers: [{ ...base, id: 'theirs', preset: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1/', apiKey: '' } as never] }));
+    const back = withLocal(remote, local);
+    expect(back.providers.find((p) => p.id === 'theirs')?.apiKey).toBe('sk-or-mine');
+    expect(back.providers.find((p) => p.id === 'ollama-here')?.apiKey).toBe('k2');
+    expect(back.providers.some((p) => p.id === 'mine')).toBe(false);
+  });
+
   it('joins two knowledge bases of one site, the user’s own entries kept', () => {
     const mine = kb('a', 1, [{ title: 'Tags are deactivated', source: 'md', updatedAt: 1 }, { title: 'Old rule', updatedAt: 1 }]);
     const theirs = kb('b', 9, [{ title: 'Tags are deactivated', source: 'crawl', updatedAt: 9 }, { title: 'New rule', updatedAt: 9 }]);

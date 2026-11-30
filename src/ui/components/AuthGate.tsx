@@ -4,6 +4,12 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { startSync, type SyncStatus } from '@/shared/firebase/sync';
 import { isAdmin, myProfile, touchProfile, watchDisabled } from '@/shared/firebase/profiles';
 import { AccountContext } from '../hooks/useAccount';
+import { Sparkle } from './Brand';
+import { getItem, setItem } from '@/shared/storage/storage';
+
+/** Who got in on this browser last (a member, an admin): shown at once next time, checked again behind. */
+const MEMBER_KEY = 'wa.member';
+const ADMIN_KEY = 'wa.admin';
 import { authMessage, freshToken, refreshAccount, resendVerification, resetPassword, signOutNow, watchAccount, type Account } from '@/shared/firebase/app';
 import { emailFor, signIn, signUp, validUsername } from '@/shared/firebase/usernames';
 
@@ -27,22 +33,31 @@ export function AuthGate({ children }: { children: ReactNode }) {
     let stop: (() => void) | null = null;
     let gone = false;
     const unwatchOff = watchDisabled(uid, (o) => !gone && setOff(o));
+    // A user who got in on this browser before: in at once (four seconds of “Signing you in…” on every page), while
+    // the check below runs; what it finds changes the screen. The rules are what keep the data, not this.
+    void getItem<string>(MEMBER_KEY).then((was) => {
+      if (!gone && was === uid) setMember((m) => m ?? true);
+    });
+    const isAdminNow = getItem<string>(ADMIN_KEY).then((was) => was === uid);
+    void isAdminNow.then((a) => !gone && a && setAdmin(true));
     // Only an account an admin added (it has a profile) gets in — and only then is anything synced.
     void freshToken()
-      .then(() => touchProfile(account).catch(() => undefined))
-      .then(() => myProfile(uid))
-      .then((p) => {
+      .then(() => Promise.all([myProfile(uid), isAdmin(uid)]))
+      .then(([p, a]) => {
         if (gone) return;
         setMember(!!p);
+        setAdmin(a);
+        void setItem(MEMBER_KEY, p ? uid : '');
+        void setItem(ADMIN_KEY, a ? uid : '');
         if (!p) return;
-        void isAdmin(uid).then((a) => !gone && setAdmin(a));
+        void touchProfile(account).catch(() => undefined);
         void startSync(uid, (s) => {
           if (gone) return;
           setSync(s);
           if (s.state === 'error') console.warn('[sync]', s.error);
         }).then((f) => (gone ? f() : (stop = f)));
       })
-      .catch(() => !gone && setMember(false));
+      .catch(() => !gone && setMember((m) => m ?? false));
     return () => {
       gone = true;
       stop?.();
@@ -53,10 +68,10 @@ export function AuthGate({ children }: { children: ReactNode }) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per signed-in user
   }, [uid]);
-  if (account === undefined) return <div className="auth-wait" aria-busy="true" />;
+  if (account === undefined) return <Loading text="Opening Web Agent…" />;
   if (!account) return <SignIn />;
   if (!account.emailVerified) return <Verify account={account} onVerified={setAccount} />;
-  if (member === undefined) return <div className="auth-wait" aria-busy="true" />;
+  if (member === undefined) return <Loading text="Signing you in…" />;
   if (!member) return <NoAccess email={account.email ?? ''} />;
   if (off) return <SwitchedOff email={account.email ?? ''} />;
   return <AccountContext.Provider value={{ account, admin, sync }}>{children}</AccountContext.Provider>;
@@ -250,5 +265,20 @@ function Verify({ account, onVerified }: { account: Account; onVerified: (a: Acc
         </button>
       </div>
     </Shell>
+  );
+}
+
+/** While the sign-in is looked at: the extension's mark in a turning ring — not a blank screen. */
+function Loading({ text }: { text: string }) {
+  return (
+    <main className="auth-wait" role="status" aria-live="polite">
+      <div className="loader" aria-hidden>
+        <span className="loader-ring" />
+        <span className="loader-mark">
+          <Sparkle size={20} />
+        </span>
+      </div>
+      <p className="loader-text">{text}</p>
+    </main>
   );
 }
