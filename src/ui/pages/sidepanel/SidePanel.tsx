@@ -18,6 +18,7 @@ import { useAgentRunner } from '../../hooks/useAgentRunner';
 import { useCrawler } from '../../hooks/useCrawler';
 import { openConfiguration } from '../../utils/navigation';
 import { AgentSwitcher } from './AgentSwitcher';
+import { AccountChip } from '../../components/AccountChip';
 import { CrawlView } from './CrawlView';
 import { isLearnRequest, KNOWLEDGE_AGENT } from './knowledgeAgent';
 import { Composer, type ComposerHandle } from './Composer';
@@ -237,6 +238,7 @@ export function SidePanel() {
         <IconButton label="Activity" onClick={() => setView((v) => (v === 'history' ? 'chat' : 'history'))} aria-pressed={view === 'history'}>
           <History size={16} />
         </IconButton>
+        <AccountChip />
         <IconButton label="Settings" onClick={() => void openConfiguration('/agents')}>
           <Settings2 size={16} />
         </IconButton>

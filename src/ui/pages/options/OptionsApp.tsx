@@ -15,6 +15,8 @@ import { BookOpen, Globe,
   Sparkles,
   Sun,
   Terminal,
+  UserRound,
+  Users,
   Wallet,
   Wrench,
 } from 'lucide-react';
@@ -36,6 +38,8 @@ import { SiteDetailPage, SitesPage } from './SitesPage';
 import { SkillsPage } from './SkillsPage';
 import { ToolsPage } from './ToolsPage';
 import { VoicePage } from './VoicePage';
+import { AccountPage, AdminPage } from './AccountPages';
+import { useAccount } from '../../hooks/useAccount';
 
 const NAV = [
   {
@@ -68,6 +72,13 @@ const NAV = [
       { to: '/cost', label: 'Cost', icon: Wallet },
     ],
   },
+  {
+    group: 'Account',
+    items: [
+      { to: '/account', label: 'Account', icon: UserRound },
+      { to: '/admin', label: 'Users', icon: Users, admin: true },
+    ],
+  },
 ];
 
 function ThemeSwitch() {
@@ -90,9 +101,12 @@ function ThemeSwitch() {
 function NavList({ compact, onNavigate }: { compact: boolean; onNavigate?: () => void }) {
   const hydrated = useAppSelector((s) => s.config.hydrated);
   const providers = useAppSelector((s) => s.config.config.providers.length);
+  // Users (the admin page) only for an admin.
+  const admin = useAccount()?.admin ?? false;
+  const nav = NAV.map((g) => ({ ...g, items: g.items.filter((i) => !('admin' in i && i.admin) || admin) }));
   return (
     <nav className="sidebar-nav">
-      {NAV.map((g) => (
+      {nav.map((g) => (
         <div className="nav-group" key={g.group}>
           <div className="nav-group-label">{g.group}</div>
           {g.items.map(({ to, label, icon: Icon }) => {
@@ -201,6 +215,8 @@ function Shell() {
               <Route path="/advanced" element={<AdvancedPage />} />
               <Route path="/activity" element={<ActivityPage />} />
               <Route path="/cost" element={<CostPage />} />
+              <Route path="/account" element={<AccountPage />} />
+              <Route path="/admin" element={<AdminPage />} />
               <Route path="*" element={<Navigate to="/agents" replace />} />
             </Routes>
           </div>

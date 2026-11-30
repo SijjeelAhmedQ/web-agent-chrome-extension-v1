@@ -1,0 +1,332 @@
+import { App, Button, Empty, Input, Modal, Popconfirm, Segmented, Select, Table, Tag, Tooltip } from 'antd';
+import { CheckCircle2, CloudOff, KeyRound, LogOut, RefreshCw, ShieldCheck, UserPlus, UserRound } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Navigate } from 'react-router-dom';
+import { authMessage, resetPassword, signOutNow } from '@/shared/firebase/app';
+import { addUser, chooseUsername, validUsername, type NewUser, type Role } from '@/shared/firebase/usernames';
+import { fullName, listProfiles, myProfile, sendReset, setDisabled, setRole, type Profile } from '@/shared/firebase/profiles';
+import type { SyncStatus } from '@/shared/firebase/sync';
+import { useAccount } from '../../hooks/useAccount';
+import { PageHeader, Section, SettingRow } from './parts';
+
+/** “2 min ago”, “just now”. */
+export function ago(at: number | undefined, now = Date.now()): string {
+  if (!at) return 'never';
+  const s = Math.max(0, Math.round((now - at) / 1000));
+  if (s < 45) return 'just now';
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h} h ago`;
+  return new Date(at).toLocaleDateString();
+}
+
+/** What the sync is doing, in a few words. */
+export function syncLine(s: SyncStatus): string {
+  if (s.state === 'syncing') return 'Syncing…';
+  if (s.state === 'error') return 'Not synced — will try again';
+  if (s.state === 'synced') return `Synced ${ago(s.at)}`;
+  return 'Starting sync…';
+}
+
+export function AccountPage() {
+  const state = useAccount();
+  const { message } = App.useApp();
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => tick((n) => n + 1), 30_000);
+    return () => clearInterval(t);
+  }, []);
+  const [profile, setProfile] = useState<Profile | null | undefined>(undefined);
+  const [newName, setNewName] = useState('');
+  const uid = state?.account.uid;
+  useEffect(() => {
+    if (uid) void myProfile(uid).then(setProfile);
+  }, [uid]);
+  if (!state) return null;
+  const { account, admin, sync } = state;
+  const pick = () =>
+    void chooseUsername(newName)
+      .then(() => {
+        message.success('Username saved — you can sign in with it now.');
+        return myProfile(account.uid).then(setProfile);
+      })
+      .catch((err) => message.error(authMessage(err)));
+  return (
+    <>
+      <PageHeader title="Account" description="Who is signed in, and how your setup is kept in the cloud." />
+      <Section title="Signed in">
+        <SettingRow label="Username" description="Sign in with it, or with your e-mail.">
+          {profile?.username ? (
+            <span className="account-email">{profile.username}</span>
+          ) : profile === undefined ? (
+            <span className="sync-state">…</span>
+          ) : (
+            <span className="account-pick">
+              <Input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Choose a username" aria-label="Choose a username" onPressEnter={pick} />
+              <Button type="primary" disabled={!validUsername(newName)} onClick={pick}>
+                Save
+              </Button>
+            </span>
+          )}
+        </SettingRow>
+        <SettingRow label="E-mail" description="Your agents, knowledge bases and history are kept with this account.">
+          <span className="account-email">
+            <UserRound size={15} aria-hidden /> {account.email}
+            <Tag icon={admin ? <ShieldCheck size={12} /> : undefined} className="account-tag">
+              {admin ? 'Admin' : 'Controller'}
+            </Tag>
+          </span>
+        </SettingRow>
+        <SettingRow label="Password" description="We’ll e-mail you a link to set a new one.">
+          <Button
+            icon={<KeyRound size={15} />}
+            onClick={() =>
+              void resetPassword(account.email ?? '')
+                .then(() => message.success(`Sent to ${account.email}`))
+                .catch(() => message.error('Couldn’t send it. Try again.'))
+            }
+          >
+            Change password
+          </Button>
+        </SettingRow>
+        <SettingRow label="Sign out" description="This browser forgets the account until you sign in again. Your data stays in the cloud.">
+          <Popconfirm title="Sign out of Web Agent?" okText="Sign out" onConfirm={() => void signOutNow()}>
+            <Button danger icon={<LogOut size={15} />}>
+              Sign out
+            </Button>
+          </Popconfirm>
+        </SettingRow>
+      </Section>
+      <Section title="Cloud sync">
+        <SettingRow label="Status" description="Agents, skills, tools, sites, settings and knowledge bases. Your history goes too, without the people in it (names, dates of birth, e-mails, phones, NHIs and addresses are taken out).">
+          <span className={`sync-state sync-${sync.state}`}>
+            {sync.state === 'error' ? <CloudOff size={15} aria-hidden /> : sync.state === 'syncing' ? <RefreshCw size={15} className="spin" aria-hidden /> : <CheckCircle2 size={15} aria-hidden />}
+            {syncLine(sync)}
+          </span>
+        </SettingRow>
+        <SettingRow label="API keys" description="Never leave this browser. Add them on each browser you sign in on (Models).">
+          <span className="sync-state">Kept here only</span>
+        </SettingRow>
+      </Section>
+    </>
+  );
+}
+
+export function AdminPage() {
+  const state = useAccount();
+  const { message } = App.useApp();
+  const [users, setUsers] = useState<Profile[] | null>(null);
+  const [error, setError] = useState('');
+  const [query, setQuery] = useState('');
+  const load = () => {
+    setError('');
+    void listProfiles()
+      .then(setUsers)
+      .catch(() => setError('Couldn’t load the users. Check that the security rules are published.'));
+  };
+  useEffect(() => {
+    if (state?.admin) load();
+  }, [state?.admin]);
+  const shown = useMemo(() => (users ?? []).filter((u) => `${u.email} ${u.username ?? ''} ${fullName(u)}`.toLowerCase().includes(query.trim().toLowerCase())), [users, query]);
+  const [adding, setAdding] = useState(false);
+  const blank: NewUser = { firstName: '', lastName: '', username: '', email: '', role: 'controller' };
+  const [form, setForm] = useState<NewUser>(blank);
+  const field = (k: keyof NewUser) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const formOk = !!form.firstName.trim() && !!form.lastName.trim() && validUsername(form.username) && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(form.email.trim());
+  const [addBusy, setAddBusy] = useState(false);
+  if (!state) return null;
+  if (!state.admin) return <Navigate to="/account" replace />;
+
+  const add = () => {
+    setAddBusy(true);
+    void addUser(form)
+      .then(() => {
+        message.success(`${form.firstName.trim()} ${form.lastName.trim()} added as ${form.role === 'admin' ? 'an admin' : 'a controller'} — they got e-mails to confirm the address and set a password.`);
+        setAdding(false);
+        setForm(blank);
+        setTimeout(load, 1500);
+      })
+      .catch((err) => message.error(authMessage(err)))
+      .finally(() => setAddBusy(false));
+  };
+
+  const changeRole = (u: Profile, role: Role) =>
+    void setRole(u.uid, role)
+      .then(() => {
+        message.success(`${fullName(u) || u.email} is now ${role === 'admin' ? 'an admin' : 'a controller'}`);
+        setUsers((list) => (list ?? []).map((x) => (x.uid === u.uid ? { ...x, role } : x)));
+      })
+      .catch(() => message.error('Couldn’t change the role.'));
+
+  const toggle = (u: Profile) =>
+    void setDisabled(u.uid, !u.disabled)
+      .then(() => {
+        message.success(u.disabled ? `${u.email} can use Web Agent again` : `${u.email} is switched off`);
+        setUsers((list) => (list ?? []).map((x) => (x.uid === u.uid ? { ...x, disabled: !u.disabled } : x)));
+      })
+      .catch(() => message.error('Couldn’t change it.'));
+
+  return (
+    <>
+      <PageHeader
+        title="Users"
+        description="Everyone who signed in to Web Agent. Switch someone off and they can’t use it or read their data until you switch them on again."
+        actions={
+          <span className="admin-actions">
+            <Button icon={<RefreshCw size={15} />} onClick={load}>
+              Refresh
+            </Button>
+            <Button type="primary" icon={<UserPlus size={15} />} onClick={() => setAdding(true)}>
+              Add user
+            </Button>
+          </span>
+        }
+      />
+      <Modal
+        open={adding}
+        title="Add a user"
+        okText="Add user"
+        confirmLoading={addBusy}
+        okButtonProps={{ disabled: !formOk }}
+        onOk={add}
+        onCancel={() => setAdding(false)}
+        destroyOnHidden
+      >
+        <p className="auth-sub">They get an e-mail to confirm the address and one to set their own password. They can sign in with the username or the e-mail.</p>
+        <div className="auth-form">
+          <div className="add-names">
+            <span>
+              <label className="auth-label" htmlFor="add-first">
+                First name
+              </label>
+              <Input id="add-first" value={form.firstName} onChange={field('firstName')} autoComplete="off" />
+            </span>
+            <span>
+              <label className="auth-label" htmlFor="add-last">
+                Last name
+              </label>
+              <Input id="add-last" value={form.lastName} onChange={field('lastName')} autoComplete="off" />
+            </span>
+          </div>
+          <label className="auth-label" htmlFor="add-username">
+            Username
+          </label>
+          <Input id="add-username" value={form.username} onChange={field('username')} placeholder="3–30 letters or numbers" autoComplete="off" />
+          <label className="auth-label" htmlFor="add-email">
+            E-mail
+          </label>
+          <Input id="add-email" type="email" value={form.email} onChange={field('email')} placeholder="name@example.com" autoComplete="off" />
+          <span className="auth-label" id="add-role">
+            Role
+          </span>
+          <Segmented<Role>
+            block
+            aria-labelledby="add-role"
+            value={form.role}
+            onChange={(role) => setForm((f) => ({ ...f, role }))}
+            options={[
+              { value: 'controller', label: 'Controller' },
+              { value: 'admin', label: 'Admin' },
+            ]}
+          />
+          <p className="auth-hint">{form.role === 'admin' ? 'An admin adds users, changes their role and switches them off or on.' : 'A controller does their own work only.'}</p>
+        </div>
+      </Modal>
+      <Section>
+        <Input.Search placeholder="Search by name, username or e-mail" allowClear value={query} onChange={(e) => setQuery(e.target.value)} className="admin-search" aria-label="Search users by e-mail" />
+        {error && (
+          <p className="auth-error" role="alert">
+            {error}
+          </p>
+        )}
+        <Table<Profile>
+          rowKey="uid"
+          loading={users === null && !error}
+          dataSource={shown}
+          pagination={{ pageSize: 20, hideOnSinglePage: true }}
+          scroll={{ x: 640 }}
+          locale={{ emptyText: <Empty description="No users yet" /> }}
+          columns={[
+            {
+              title: 'User',
+              dataIndex: 'email',
+              render: (email: string, u) => (
+                <span className="admin-user">
+                  <span className="admin-who">
+                    <strong>{fullName(u) || u.username || email}</strong>
+                    <span>{[u.username, email].filter(Boolean).join(' · ')}</span>
+                  </span>
+                  {u.uid === state.account.uid && <Tag className="account-tag">You</Tag>}
+                </span>
+              ),
+            },
+            {
+              title: 'Role',
+              dataIndex: 'role',
+              filters: [
+                { text: 'Admin', value: 'admin' },
+                { text: 'Controller', value: 'controller' },
+              ],
+              onFilter: (v, u) => u.role === v,
+              render: (role: Role | undefined, u) =>
+                u.uid === state.account.uid ? (
+                  <Tag className="account-tag">{role === 'admin' ? 'Admin' : 'Controller'}</Tag>
+                ) : (
+                  <Select<Role>
+                    size="small"
+                    value={role ?? 'controller'}
+                    aria-label={`Role of ${u.email}`}
+                    onChange={(next) => changeRole(u, next)}
+                    options={[
+                      { value: 'controller', label: 'Controller' },
+                      { value: 'admin', label: 'Admin' },
+                    ]}
+                    style={{ width: 120 }}
+                  />
+                ),
+            },
+            { title: 'Joined', dataIndex: 'createdAt', render: (at: number) => (at ? new Date(at).toLocaleDateString() : '—'), sorter: (a, b) => a.createdAt - b.createdAt },
+            { title: 'Last active', dataIndex: 'lastSeen', render: (at: number) => ago(at), sorter: (a, b) => a.lastSeen - b.lastSeen, defaultSortOrder: 'descend' },
+            { title: 'Spent', dataIndex: 'spent', render: (n?: number) => `$${(n ?? 0).toFixed(3)}`, sorter: (a, b) => (a.spent ?? 0) - (b.spent ?? 0) },
+            { title: 'Status', dataIndex: 'disabled', render: (off?: boolean) => (off ? <Tag color="error">Switched off</Tag> : <Tag color="success">Active</Tag>) },
+            {
+              title: '',
+              key: 'actions',
+              align: 'right',
+              render: (_: unknown, u) => (
+                <span className="admin-actions">
+                  <Tooltip title="E-mail them a link to set a new password">
+                    <Button
+                      size="small"
+                      icon={<KeyRound size={14} />}
+                      aria-label={`Send ${u.email} a password reset`}
+                      onClick={() =>
+                        void sendReset(u.email)
+                          .then(() => message.success(`Sent to ${u.email}`))
+                          .catch(() => message.error('Couldn’t send it.'))
+                      }
+                    />
+                  </Tooltip>
+                  {u.uid !== state.account.uid && (
+                    <Popconfirm
+                      title={u.disabled ? `Switch ${u.email} on again?` : `Switch ${u.email} off?`}
+                      description={u.disabled ? undefined : 'They can’t use Web Agent or read their data until you switch them on.'}
+                      okText={u.disabled ? 'Switch on' : 'Switch off'}
+                      okButtonProps={{ danger: !u.disabled }}
+                      onConfirm={() => toggle(u)}
+                    >
+                      <Button size="small" danger={!u.disabled}>
+                        {u.disabled ? 'Switch on' : 'Switch off'}
+                      </Button>
+                    </Popconfirm>
+                  )}
+                </span>
+              ),
+            },
+          ]}
+        />
+      </Section>
+    </>
+  );
+}

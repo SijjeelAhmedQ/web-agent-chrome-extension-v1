@@ -17,6 +17,8 @@ export interface StorageBackend {
   get(keys: string[], area: Area): Promise<Record<string, unknown>>;
   set(items: Record<string, unknown>, area: Area): Promise<void>;
   remove(keys: string[], area: Area): Promise<void>;
+  /** Every key there is (to clear a kind of them: each site's kept crawl). */
+  keys?(area: Area): Promise<string[]>;
   /** Changes made anywhere (another panel, the background worker…); returns the unsubscribe. */
   onChange(listener: (changes: StorageChanges, area: Area) => void): () => void;
 }
@@ -26,6 +28,7 @@ const chromeBackend: StorageBackend = {
   get: (keys, area) => chrome.storage[area].get(keys),
   set: (items, area) => chrome.storage[area].set(items),
   remove: (keys, area) => chrome.storage[area].remove(keys),
+  keys: async (area) => Object.keys(await chrome.storage[area].get(null)),
   onChange(listener) {
     const handler = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
       if (area === 'local' || area === 'session') listener(changes, area);
@@ -95,6 +98,13 @@ export async function getItems(keys: string[], area: Area = 'local'): Promise<Re
 
 export async function setItem<T>(key: string, value: T, area: Area = 'local'): Promise<void> {
   await backend().set({ [key]: value }, area);
+}
+
+/** Removes every key that starts with `prefix` (all the kept crawls: `wa.crawl.`). */
+export async function removeByPrefix(prefix: string, area: Area = 'local'): Promise<void> {
+  const b = backend();
+  const keys = ((await b.keys?.(area)) ?? []).filter((k) => k.startsWith(prefix));
+  if (keys.length) await b.remove(keys, area);
 }
 
 export async function removeItem(key: string, area: Area = 'local'): Promise<void> {

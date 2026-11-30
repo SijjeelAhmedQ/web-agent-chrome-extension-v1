@@ -1,0 +1,84 @@
+rules_version = '2';
+
+// Web Agent.
+// - Each signed-in user with a confirmed e-mail reads and writes only their own data (users/{uid}/...), unless an admin
+//   switched them off.
+// - profiles/{uid}: the user writes their own (e-mail, when last seen) but never "disabled"; an admin reads them all
+//   and switches a user off or on.
+// - admins/{uid}: who is an admin (everyone else is a controller). The first one is made in the Firebase console;
+//   after that an admin makes or unmakes others — never themselves (no one makes themselves one).
+// - invites/{email}: written by an admin before adding a user; only an invited e-mail gets a username and a profile,
+//   and only an account with a profile reads or writes any data — no one can sign themselves up.
+// - Everything else: closed to everyone.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+    function isAdmin() {
+      return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+    function invited() {
+      return request.auth != null && exists(/databases/$(database)/documents/invites/$(request.auth.token.email.lower()));
+    }
+    function member(uid) {
+      return exists(/databases/$(database)/documents/profiles/$(uid));
+    }
+    function switchedOff(uid) {
+      return exists(/databases/$(database)/documents/profiles/$(uid))
+        && get(/databases/$(database)/documents/profiles/$(uid)).data.get('disabled', false) == true;
+    }
+
+    match /users/{uid}/{document=**} {
+      allow read, write: if signedIn() && request.auth.uid == uid && member(uid) && !switchedOff(uid);
+    }
+    // An admin sees what each user spent (nothing else of theirs).
+    match /users/{uid}/costs/{device} {
+      allow read: if isAdmin();
+    }
+
+    // usernames/{name}: the e-mail to sign in with a username. One name can be looked up (no list: no one collects the
+    // e-mails); a name is taken once, only by its own account, for its own e-mail, and never changed or taken back.
+    match /usernames/{name} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if invited()
+        && name.matches('^[a-z0-9][a-z0-9._-]{2,29}$')
+        && request.resource.data.keys().hasOnly(['uid', 'email'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.email == request.auth.token.email;
+      allow update, delete: if false;
+    }
+
+    match /profiles/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      // Made when the account is (before its e-mail is confirmed): its own, never "disabled".
+      allow create: if invited() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['email', 'username', 'firstName', 'lastName', 'lastSeen', 'createdAt']);
+      allow update: if signedIn() && (
+        (request.auth.uid == uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['email', 'username', 'lastSeen']))
+        || (isAdmin() && request.auth.uid != uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['disabled']))
+      );
+      allow delete: if false;
+    }
+
+    match /invites/{email} {
+      allow read, write: if isAdmin();
+    }
+
+    match /admins/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow create: if isAdmin() && request.auth.uid != uid
+        && request.resource.data.keys().hasOnly(['role', 'by', 'at']);
+      allow update: if false;
+      allow delete: if isAdmin() && request.auth.uid != uid;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

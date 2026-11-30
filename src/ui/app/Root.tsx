@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { Provider } from 'react-redux';
 import { pruneHistory } from '@/shared/storage/historyStore';
 import { connectStorage, createStore } from '@/store';
+import { AuthGate } from '../components/AuthGate';
 import { ThemeRoot } from './ThemeRoot';
 
 /** Shared bootstrap for both extension pages: store, storage sync, theme. */
@@ -21,7 +22,7 @@ export function mount(children: ReactNode) {
     <StrictMode>
       <Provider store={store}>
         <ThemeRoot>
-          {children}
+          <AuthGate>{children}</AuthGate>
         </ThemeRoot>
       </Provider>
     </StrictMode>,

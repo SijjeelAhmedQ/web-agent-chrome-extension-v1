@@ -1,0 +1,325 @@
+/* The e-mail links' page: the extension's sign-in card, its tokens, light and dark by the system. */
+:root {
+  --bg: #fcfcfc;
+  --card: #ffffff;
+  --border: #e3e3e3;
+  --text: #0d0d0d;
+  --text-2: #3f3f3f;
+  --muted: #6b6b6b;
+  --faint: #a3a3a3;
+  --primary: #0d0d0d;
+  --on-primary: #ffffff;
+  --ring: rgba(13, 13, 13, 0.16);
+  --danger: #dc2626;
+  --success: #15803d;
+  --shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #141414;
+    --card: #1f1f1f;
+    --border: rgba(255, 255, 255, 0.12);
+    --text: #fafafa;
+    --text-2: #cfcfcf;
+    --muted: #8e8e8e;
+    --faint: #5f5f5f;
+    --primary: #fafafa;
+    --on-primary: #0d0d0d;
+    --ring: rgba(255, 255, 255, 0.24);
+    --danger: #f87171;
+    --success: #4ade80;
+    --shadow: 0 2px 14px rgba(0, 0, 0, 0.35);
+    color-scheme: dark;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.page {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 18px;
+  padding: 32px 16px;
+}
+
+.card {
+  width: 100%;
+  max-width: 400px;
+  padding: 30px 26px 24px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+
+.mark,
+.badge {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 16px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--text) 7%, var(--card));
+  color: var(--text);
+}
+
+.badge {
+  width: 56px;
+  height: 56px;
+  margin: 4px auto 18px;
+  border-radius: 50%;
+}
+
+.badge.ok {
+  background: color-mix(in srgb, var(--success) 14%, var(--card));
+  color: var(--success);
+}
+
+.badge.bad {
+  background: color-mix(in srgb, var(--danger) 13%, var(--card));
+  color: var(--danger);
+}
+
+.title {
+  margin: 0 0 6px;
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+}
+
+.center {
+  text-align: center;
+}
+
+.sub {
+  margin: 0 0 20px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.sub strong {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+label {
+  margin-top: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.field {
+  position: relative;
+}
+
+input {
+  width: 100%;
+  height: 44px;
+  padding: 0 44px 0 14px;
+  border: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+input:hover {
+  border-color: color-mix(in srgb, var(--text) 35%, transparent);
+}
+
+input:focus {
+  border-color: var(--text);
+  box-shadow: 0 0 0 3px var(--ring);
+}
+
+.eye {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  transform: translateY(-50%);
+}
+
+.eye:hover {
+  color: var(--text);
+}
+
+.eye:focus-visible,
+.btn:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.checks {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 6px 0 4px;
+  padding: 0;
+  list-style: none;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.checks li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.checks li::before {
+  content: '';
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border: 1.5px solid var(--faint);
+  border-radius: 50%;
+}
+
+.checks li.met {
+  color: var(--success);
+}
+
+.checks li.met::before {
+  border-color: var(--success);
+  background: var(--success)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E")
+    center / 9px no-repeat;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  height: 44px;
+  margin-top: 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--on-primary);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 0.15s ease, transform 0.1s ease;
+}
+
+.btn:hover {
+  opacity: 0.88;
+}
+
+.btn:active {
+  transform: scale(0.99);
+}
+
+.btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.error {
+  margin: 4px 0 0;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--danger) 11%, transparent);
+  color: var(--danger);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.steps {
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--text) 5%, var(--card));
+  color: var(--text-2);
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
+.steps ol {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.steps b {
+  color: var(--text);
+}
+
+.spinner {
+  width: 26px;
+  height: 26px;
+  margin: 6px 0 4px;
+  border: 2.5px solid color-mix(in srgb, var(--text) 14%, transparent);
+  border-top-color: var(--text);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+.foot {
+  margin: 0;
+  color: var(--faint);
+  font-size: 12px;
+  text-align: center;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation-duration: 2.4s;
+  }
+  .btn,
+  input {
+    transition: none;
+  }
+}
+
+[hidden] {
+  display: none !important;
+}

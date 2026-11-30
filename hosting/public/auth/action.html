@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Web Agent</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="/auth/action.css" />
+    <script type="module" src="/auth/action.js"></script>
+  </head>
+  <body>
+    <main class="page">
+      <section class="card" aria-live="polite" aria-busy="true" id="card">
+        <div class="mark" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 8V4H8" />
+            <rect width="16" height="12" x="4" y="8" rx="2" />
+            <path d="M2 14h2" />
+            <path d="M20 14h2" />
+            <path d="M15 13v2" />
+            <path d="M9 13v2" />
+          </svg>
+        </div>
+        <div id="view">
+          <h1 class="title">One moment…</h1>
+          <p class="sub">Checking your link.</p>
+          <div class="spinner" role="progressbar" aria-label="Checking your link"></div>
+        </div>
+      </section>
+      <p class="foot">Web Agent · the browser agent that works websites for you</p>
+    </main>
+    <noscript><p class="foot">This page needs JavaScript to finish what the e-mail link asked.</p></noscript>
+  </body>
+</html>
