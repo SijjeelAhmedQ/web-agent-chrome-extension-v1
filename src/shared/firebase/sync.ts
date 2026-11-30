@@ -7,7 +7,7 @@ import type { AppConfig, KnowledgeBase } from '@/shared/types/config';
 import { loadConfig, normalizeConfig, normalizeKnowledgeBase, saveConfig, stripKeys, watchConfig } from '@/shared/storage/configStore';
 import { getItem, removeByPrefix, removeItem, setItem } from '@/shared/storage/storage';
 import { withoutDuplicates } from '@/shared/utils/knowledgeKeys';
-import { firebaseApp, freshToken } from './app';
+import { firebaseApp, firebaseAuth, freshToken } from './app';
 
 /**
  * The account's setup in Firestore, kept the same as the browser's both ways — under `users/{uid}/…` only (the rules
@@ -87,6 +87,22 @@ export function oneBasePerSite(kbs: KnowledgeBase[]): KnowledgeBase[] {
     const neverClick = [...new Set([...newest.neverClick, ...rest.flatMap((k) => k.neverClick)])];
     return { ...newest, entries, pages, neverClick };
   });
+}
+
+/**
+ * The user's own document says whose data it is — in the Firebase console it was an id with nothing in it ("This
+ * document does not exist"), and no one could tell which user's history they were looking at.
+ */
+async function labelUser(fs: Firestore, uid: string): Promise<void> {
+  const profile = await getDoc(doc(fs, 'profiles', uid)).catch(() => null);
+  const p = (profile?.data() ?? {}) as { username?: string; firstName?: string; lastName?: string };
+  const email = firebaseAuth().currentUser?.email ?? '';
+  const name = [p.firstName, p.lastName].filter(Boolean).join(' ');
+  await setDoc(
+    doc(fs, 'users', uid),
+    { email, ...(p.username ? { username: p.username } : {}), ...(name ? { name } : {}), who: [name || p.username, email].filter(Boolean).join(' · '), lastSync: Date.now() },
+    { merge: true },
+  );
 }
 
 /** Whose account the data in this browser is (set once its first sync is done). */
@@ -223,6 +239,7 @@ export async function startSync(uid: string, onStatus: (s: SyncStatus) => void =
     if (JSON.stringify(next) !== JSON.stringify(local)) await apply(next);
     await pushConfig(next);
     await setItem(OWNER_KEY, uid);
+    await labelUser(fs, uid).catch(() => undefined);
     onStatus({ state: 'synced', at: Date.now() });
   } catch (err) {
     fail(err);
