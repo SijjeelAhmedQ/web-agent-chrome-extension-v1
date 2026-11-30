@@ -8,6 +8,7 @@ import { fullName, listProfiles, myProfile, sendReset, setDisabled, setRole, typ
 import type { SyncStatus } from '@/shared/firebase/sync';
 import { useAccount } from '../../hooks/useAccount';
 import { PageHeader, Section, SettingRow } from './parts';
+import { CloudCheckSection } from './CloudCheck';
 
 /** “2 min ago”, “just now”. */
 export function ago(at: number | undefined, now = Date.now()): string {
@@ -109,6 +110,7 @@ export function AccountPage() {
           <span className="sync-state">Kept here only</span>
         </SettingRow>
       </Section>
+      <CloudCheckSection uid={account.uid} />
     </>
   );
 }

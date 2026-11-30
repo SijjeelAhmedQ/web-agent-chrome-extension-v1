@@ -370,3 +370,41 @@ export async function startSync(uid: string, onStatus: (s: SyncStatus) => void =
     unwatchCosts();
   };
 }
+
+/** What the account's cloud copy holds next to this browser's — for the user to see that everything is there. */
+export interface CloudCheck {
+  bases: { name: string; cloud: number; here: number; missing: string[] }[];
+  tasks: { cloud: number; here: number };
+  configSaved: boolean;
+  configMatches: boolean;
+  lastSync?: number;
+}
+
+export async function checkCloud(uid: string): Promise<CloudCheck> {
+  const fs = getFirestore(firebaseApp());
+  const local = await loadConfig();
+  const [cfg, kbs, hist, me] = await Promise.all([
+    getDoc(doc(fs, 'users', uid, 'state', 'config')),
+    getDocs(collection(fs, 'users', uid, 'kbs')),
+    getDocs(collection(fs, 'users', uid, 'history')),
+    getDoc(doc(fs, 'users', uid)),
+  ]);
+  const bases: CloudCheck['bases'] = [];
+  for (const d of kbs.docs) {
+    const parts = Number(d.data().parts ?? 1);
+    const texts = await Promise.all(Array.from({ length: parts }, (_, i) => getDoc(doc(fs, 'users', uid, 'kbs', d.id, 'parts', String(i))).then((p) => String(p.data()?.text ?? ''))));
+    const kb = JSON.parse(texts.join('')) as KnowledgeBase;
+    const mine = local.knowledgeBases.find((k) => k.id === kb.id);
+    const there = new Set(kb.entries.map((e) => e.id));
+    bases.push({ name: kb.name, cloud: kb.entries.length, here: mine?.entries.length ?? 0, missing: (mine?.entries ?? []).filter((e) => !there.has(e.id)).map((e) => e.title) });
+  }
+  for (const k of local.knowledgeBases) if (!kbs.docs.some((d) => d.id === k.id)) bases.push({ name: k.name, cloud: 0, here: k.entries.length, missing: k.entries.map((e) => e.title) });
+  const remote = cfg.exists() ? String(cfg.data().json ?? '') : '';
+  return {
+    bases,
+    tasks: { cloud: hist.size, here: (await loadHistory()).filter((t) => t.status !== 'running').length },
+    configSaved: !!remote,
+    configMatches: !!remote && fingerprint(remote) === fingerprint(cloudConfig(local)),
+    lastSync: me.exists() ? Number(me.data().lastSync ?? 0) || undefined : undefined,
+  };
+}
