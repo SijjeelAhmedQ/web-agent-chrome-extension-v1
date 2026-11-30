@@ -169,6 +169,10 @@ export function knowledgeBudget(contextTokens: number | undefined): number {
 }
 /** Characters of site knowledge in a prompt at most (was 48,000: Indici's whole knowledge, with every call). */
 const MAX_KNOWLEDGE = 16_000;
+/** The crawl's own rules, one per form (and page): read when that form is used, not listed by name. */
+const FORM_RULE = /\s[—-]\s(what its buttons do|field formats)\s*$/i;
+/** The crawl's site map: every page of the menu and the way to it. */
+const SITE_MAP = /^site map\b/i;
 
 /** The prompt section for the sites the agent is on, within about `budget` characters. */
 export function knowledgeSection(profiles: SiteProfile[], request: string, budget = 12_000, small = false, here?: string): { text: string; left: number } {
@@ -213,7 +217,8 @@ export function knowledgeSection(profiles: SiteProfile[], request: string, budge
   const bestMatch = scored.filter((s) => s.match && s.e.kind === 'workflow').sort((a, b) => b.score - a.score)[0];
   const namedByBest = (s: (typeof scored)[number]) => !!bestMatch && s.named && named(s.e.title, bestMatch.e.content);
   const tier = (s: (typeof scored)[number]) =>
-    s === bestMatch ? 1 : namedByBest(s) ? 1.2 : s.match ? (s.e.kind === 'workflow' ? 1.5 : 0) : s.named ? 2 : s.e.kind === 'navigation' ? 3 : s.e.kind === 'page' ? 4 : s.e.kind === 'rule' ? 5 : 6;
+    // The site map (every page and the menu path to it) before the other ways: the ways left out are only counted.
+    s === bestMatch ? 1 : namedByBest(s) ? 1.2 : s.match ? (s.e.kind === 'workflow' ? 1.5 : 0) : s.named ? 2 : SITE_MAP.test(s.e.title) ? 2.5 : s.e.kind === 'navigation' ? 3 : s.e.kind === 'page' ? 4 : s.e.kind === 'rule' ? 5 : 6;
   const ranked = scored.sort((a, b) => tier(a) - tier(b) || (tier(a) === 1.5 ? 0 : ORDER.indexOf(a.e.kind) - ORDER.indexOf(b.e.kind)) || b.score - a.score);
   const names = profiles.map((p) => p.name).join(', ');
   const lines = [
@@ -261,10 +266,23 @@ export function knowledgeSection(profiles: SiteProfile[], request: string, budge
     lines.push('', `The pages ${later.map((e) => `“${e.title}”`).join(', ')}: what you know about each comes with the step that opens it.`);
   }
   if (skipped.length) {
-    lines.push(
-      '',
-      `More knowledge for this site (call site_knowledge with a topic to read one): ${skipped.map((e) => `“${e.title}”`).join(', ')}. Before doing one of these here, read it — it is how this site does it.`,
-    );
+    // A form's own rules the crawl wrote (“Edit practice member — what its buttons do”, “— field formats”): one per
+    // form, hundreds on a learned site — named by count, not one by one. Their names were 22,000 characters of a
+    // 41,000-character knowledge section, with every call.
+    // The way to a page and a page's own entry: the site map above shows the way, and a page's entry comes with the
+    // step that opens it — by count too. Workflows and rules stay named: each is a way the site must be worked.
+    // (Only when there are many: a few names are shorter than the sentence that counts them.)
+    const many = (list: KnowledgeEntry[]) => (list.length >= 8 ? list : []);
+    const formRules = many(skipped.filter((e) => FORM_RULE.test(e.title)));
+    const ways = many(skipped.filter((e) => !formRules.includes(e) && !SITE_MAP.test(e.title) && (e.kind === 'navigation' || e.kind === 'page')));
+    const named = skipped.filter((e) => !formRules.includes(e) && !ways.includes(e));
+    const more: string[] = [];
+    if (ways.length)
+      more.push(`How to reach each page, and how each page works: ${ways.length} entries — a page's comes with the step that opens it; for the way to one, call site_knowledge with the page's name (e.g. “reach Public holidays”), or read the site map.`);
+    if (named.length) more.push(`More knowledge for this site (call site_knowledge with a topic to read one): ${named.map((e) => `“${e.title}”`).join(', ')}. Before doing one of these here, read it — it is how this site does it.`);
+    if (formRules.length)
+      more.push(`What each form's buttons do and what its fields take: ${formRules.length} rules, one per form — before saving a form here, call site_knowledge with the form's name (as its pop-up title shows it, e.g. “Edit practice member”).`);
+    lines.push('', ...more);
   }
   return { text: lines.join('\n'), left: skipped.length + later.length };
 }

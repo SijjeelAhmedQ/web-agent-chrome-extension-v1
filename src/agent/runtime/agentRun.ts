@@ -20,7 +20,7 @@ import { buildToolset, sitesFor, toolSpecs } from '../tools/registry';
 import { ElementMemory, type AgentTool, type ApprovalRequest, type ToolContext, type ToolOutcome } from '../tools/types';
 import { APPROVED_DONE, budgetFor, CHECKLIST_HEAD, clipToolOutput, compactMessages, DATA_TOOLS, dropEarlierPages, forTheWriter, estimateTokens, FIRST_PAGE, isFullRead, isPageRead, PAGE_AFTER, pageIn, retireEarlierPages } from './context';
 import type { ApprovalAnswer, ApprovalPrompt, RunEvent } from './events';
-import { asksUser, followUpOf, historyForModel, withoutStoppedList } from './followUp';
+import { asksUser, followUpOf, choicesIn, listedChoices, historyForModel, withoutStoppedList } from './followUp';
 import { askUserTool } from './askUser';
 import { Checklist, checklistTool } from './checklist';
 import { meteredClient } from './costLog';
@@ -32,6 +32,7 @@ import { cleanAnswer } from './cleanAnswer';
 import { changedSomething, namedIn, nearlyNamed, pageState, undoTool, wrongRowClick, type ClickRecord } from './clickGuard';
 
 export { namedIn } from './clickGuard';
+import { namesField, whatTellsApart } from './clickGuard';
 
 export interface RunOptions {
   request: string;
@@ -93,6 +94,8 @@ export class AgentRun {
   private readonly notFound = new Map<string, number>();
   /** In a reply to the agent's question: page actions already done before it asked, not yet warned about. */
   private doneBefore = new Set<string>();
+  /** Overwrites of a filled field the request doesn't name, stopped once each (`id|text`). */
+  private overwriteWarned = new Set<string>();
   /** Pages (origin + path) the agent typed into in this task — searched or filled something there. */
   private readonly typedOn = new Set<string>();
   /** Tools that ran in this task. */
@@ -286,7 +289,11 @@ export class AgentRun {
         const site = siteOf((await ctx.browser.currentTab().catch(() => null))?.url) || 'this site';
         const answer = await this.askApproval({ id: uid('ask_'), stepId: '', site, title: question, detail: '', confirmLabel: 'Send', ask: { options } }, ctx);
         this.throwIfCancelled();
-        return typeof answer === 'string' ? answer : typeof answer === 'number' ? (options[answer] ?? null) : null;
+        const said = typeof answer === 'string' ? answer : typeof answer === 'number' ? (options[answer] ?? null) : null;
+        // What the user answered is part of the task: “jane.roe@…” picks the row of several “jane
+        // doe” — without it, the click on that row was stopped again as “several match”.
+        if (said) this.taskText += `\n${said}`;
+        return said;
       }),
     );
     this.taskText = followUp ? `${followUp.task}\n${request}` : request;
@@ -452,6 +459,7 @@ export class AgentRun {
     let listNudges = 0;
     let askedToActAgain = false;
     let pageNudged = false;
+    let choicePicks = 0;
     let popupsChecked = false;
     let quotesChecked = false;
     let lastModel = model;
@@ -621,6 +629,27 @@ export class AgentRun {
           nextPurpose = 'Again: checklist items not ticked';
           if (decider) phase = 'decide';
           continue;
+        }
+        // Ending the task with a question and a list to pick from (“Which jane doe should I edit? 1. … 2. …”):
+        // the user is asked with the pick dialog (ask_user's) made from the answer itself — no model call to make it
+        // — and the task goes on with the pick, as after ask_user.
+        if (choicePicks < 3 && !checkedAnswer && byName.has('ask_user') && answer.includes('?') && listedChoices(answer) >= 2) {
+          choicePicks++;
+          const pick = choicesIn(answer, this.taskText);
+          if (pick) {
+            const site = siteOf((await ctx.browser.currentTab().catch(() => null))?.url) || 'this site';
+            const said = await this.askApproval({ id: uid('ask_'), stepId: '', site, title: pick.question, detail: '', confirmLabel: 'Send', ask: { options: pick.options } }, ctx);
+            this.throwIfCancelled();
+            const chosen = typeof said === 'string' ? said : typeof said === 'number' ? (pick.options[said] ?? null) : null;
+            if (chosen) {
+              this.taskText += `\n${chosen}`;
+              messages.push({ role: 'assistant', content: answer });
+              messages.push({ role: 'user', content: `${chosen}\n(The user's pick. Carry on with the task for this one — don't ask again.)` });
+              nextPurpose = 'Doing a step';
+              if (decider) phase = 'decide';
+              continue;
+            }
+          }
         }
         // An answer about the page from a task that never looked at it (earlier answers may be stale).
         if (!this.sawPage && !pageNudged && !checkedAnswer && byName.has('read_page') && talksAboutPage(answer)) {
@@ -1096,6 +1125,20 @@ export class AgentRun {
         return `Not typed: “${popup}” is a pop-up that can’t be closed, and the user hasn’t told you in this message what to enter. Don’t make it up and don’t reuse an answer from earlier in the chat. Stop now and ask the user what to enter in “${popup}”. When they reply, type exactly their reply.`;
       }
     }
+    // A filled field overwritten with a value the request gives for another one (“add location -33.0000,33.888”
+    // typed into First Name, which held “jane”): stopped once, and the right field looked for.
+    if (tool.name === 'type') {
+      const { id, text } = args as { id: number; text: string };
+      const el = ctx.elements.get(id);
+      const holds = el?.value?.trim() ?? '';
+      const label = (el?.label || el?.name || '').replace(/[*:]/g, '').trim();
+      const warned = `${id}|${text}`;
+      if (el && holds && label && holds !== text.trim() && el.role !== 'searchbox' && !/search|filter/i.test(label) && !namesField(this.taskText, label) && !this.overwriteWarned.has(warned)) {
+        this.overwriteWarned.add(warned);
+        finish({ status: 'skipped', note: 'Checking it is the right field' });
+        return `Not typed yet: “${label}” already holds “${clip(holds, 80)}”, and the request doesn't name “${label}” — typing “${clip(text, 80)}” would replace it. If the value is for another field (the one the request names), find that field — read_page full shows the fields further down the form — and type there. Only if “${label}” really is the field for it, call type again.`;
+      }
+    }
     // The record the user named is on several rows (two patients “Arya STARK”) and the agent picks one by
     // something the user never said (a date of birth from an earlier chat): the user picks, not the agent.
     if ((tool.name === 'click_text' || tool.name === 'click') && !this.replying) {
@@ -1367,7 +1410,15 @@ This is the ${this.noEffect === 2 ? 'second' : `${this.noEffect}th`} click in th
       .filter((e) => /^row /.test(e.context ?? '') && nearlyNamed(name, e.name))
       .map((e) => rowOf(e.context!));
     const rows = [...new Set([...exact, ...like])];
-    return rows.length > 1 ? { name, rows } : null;
+    if (rows.length <= 1) return null;
+    // The user said which (a pick: “jane doe, DOB 11/11/2000 (…@gmail.com)”): what tells the rows apart — an
+    // e-mail, a date of birth, an NHI — on this row and on no other one. (A whole cell — “jane doe ? 26 Add NHI
+    // 11/11/2000” — is never in what the user said: the click on the row they picked was stopped again.)
+    // One that only this row has: the e-mail or phone may be on other rows too (one test address for many members).
+    const here = picks.join(' · ');
+    const onlyHere = whatTellsApart(this.taskText).some((m) => here.includes(m) && rows.filter((r) => r.includes(m)).length === 1);
+    if (onlyHere) return null;
+    return { name, rows };
   }
 
   private async popupsLeft(ctx: ToolContext, asking: boolean): Promise<string> {

@@ -34,6 +34,51 @@ export function asksUser(answer: string): boolean {
   return /\?/.test(tail.replace(OFFER, ''));
 }
 
+/** How many choices an answer lists for the user to pick from (“1. jane doe, DOB …”, “- Open the one there”). */
+export function listedChoices(answer: string): number {
+  const lines = answer.split('\n').filter((l) => /^\s*(\d+[.)]|[-*•])\s+\S/.test(l)).length;
+  // Or in one line: “(1) jane doe, DOB …; (2) jane doe, …”.
+  const inline = (answer.match(/\(\d+\)\s+\S/g) ?? []).length;
+  return Math.max(lines, inline, namedOptions(answer).length);
+}
+
+/** Choices named in a sentence: “(options: New Zealand European, Māori, Samoan, … or Other)”. */
+// Also “Options on the form include New Zealand European, Māori, … and Other.”
+const OPTIONS_PHRASE = /\(?\b(?:options|choices|one of)\b(?:[^:.\n?]{0,30}?\b(?:include|includes|are)\b|\s*:)\s*([^)\n?]+?)(?:\)|\.(?:\s|$)|\?|\n|$)/i;
+export function namedOptions(answer: string): string[] {
+  const m = answer.match(OPTIONS_PHRASE);
+  if (!m) return [];
+  return m[1]
+    .split(/,\s*|\s+(?:or|and)\s+/)
+    .map((s) => s.replace(/^(and|or)\s+/i, '').replace(/[.;:]+$/, '').trim())
+    .filter((s) => s && s.length <= 60);
+}
+
+/**
+ * A pick made from an answer that asks one (“Which one should I edit? 1. jane doe, DOB … 2. …”): its question
+ * and its choices, short — only those that share a word with the request when two or more do (not “Mary Major”
+ * listed beside three “jane doe”). Null when it has fewer than two.
+ */
+export function choicesIn(answer: string, request: string): { question: string; options: string[] } | null {
+  const plain = (s: string) => s.replace(/\*\*|__|`/g, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/\s+/g, ' ').trim();
+  const onLines = answer.split('\n').filter((l) => /^\s*(\d+[.)]|[-*•])\s+\S/.test(l)).map((l) => l.replace(/^\s*(\d+[.)]|[-*•])\s+/, ''));
+  // Or in one line: “(1) jane doe, DOB …; (2) …; (8) john roe, DOB 04/11/2000.”
+  const inLine = onLines.length >= 2 ? [] : answer.split(/\(\d+\)\s+/).slice(1).map((p) => p.split('\n')[0].replace(/[;,.]\s*$/, ''));
+  // Or named in the question: “Which Ethnicity should I set (options: New Zealand European, Māori, …)?”
+  const inPhrase = onLines.length >= 2 || inLine.length >= 2 ? [] : namedOptions(answer);
+  const list = onLines.length >= 2 ? onLines : inLine.length >= 2 ? inLine : inPhrase;
+  const items = list.map(plain).map((l) => (l.length > 110 ? `${l.slice(0, 107)}…` : l));
+  const asked = new Set(request.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3));
+  const named = items.filter((i) => i.toLowerCase().split(/[^\p{L}\p{N}]+/u).some((w) => asked.has(w)));
+  const options = [...new Set(named.length >= 2 ? named : items)].slice(0, 10);
+  if (options.length < 2) return null;
+  // The sentence that asks (sentences end at “. ” — not at the dot of “-23.000”), without the choices in it.
+  const sentences = answer.split('\n').flatMap((l) => l.split(/(?<=[.!?])\s+/));
+  const asking = sentences.find((s) => s.trim().endsWith('?') && !/^\s*(\d+[.)]|[-*•])\s/.test(s)) ?? 'Which one?';
+  const question = plain(asking.replace(/\s*\(?\b(?:options|choices|one of)\s*:[^)?]*\)?/i, '')).replace(/\s+\?$/, '?');
+  return { question, options };
+}
+
 /** The answer as remembered for the next turn: when it asks the user something, with the steps done so far. */
 export function rememberedAnswer(answer: string, steps: StepRecord[], checklist: ChecklistItem[] = []): string {
   if (!asksUser(answer)) return answer;

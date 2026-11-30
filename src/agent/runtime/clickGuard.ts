@@ -16,6 +16,24 @@ export function namedIn(request: string, item: string): boolean {
   return want.length > 0 && want.every((w) => asked.has(w));
 }
 
+/**
+ * Does the request name this field — any word of its label (“name” for “First Name”, “location” for “Location”,
+ * “phone” or “mobile” for “Mobile number”)? Words every label has (“number”, “date”) don't count alone.
+ */
+export function namesField(request: string, label: string): boolean {
+  const asked = new Set(words(request).flatMap((w) => [w, w.replace(/s$/, '')]));
+  const plain = new Set(['number', 'no', 'date', 'the', 'of', 'field', 'text', 'value', 'enter', 'select', 'optional', 'required']);
+  const want = words(label).filter((w) => w.length > 2 && !plain.has(w));
+  const alike: Record<string, string[]> = { mobile: ['phone', 'cell'], phone: ['mobile', 'cell'], email: ['mail'], dob: ['birth'], birth: ['dob'], surname: ['last'], last: ['surname'] };
+  return want.length === 0 || want.some((w) => asked.has(w) || (alike[w] ?? []).some((a) => asked.has(a)));
+}
+
+/** What tells one record from another in what the user said: e-mails, dates (of birth), NHI-like ids, phone numbers. */
+export function whatTellsApart(said: string): string[] {
+  const found = said.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+|\b\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}\b|\b[A-Z]{3}\d{3,4}[A-Z]?\b|\+?\d[\d ]{7,}\d/g) ?? [];
+  return [...new Set(found.map((f) => f.trim()))];
+}
+
 /** At most one letter added, dropped or changed (“stark” / “starkk”). */
 function oneEditApart(a: string, b: string): boolean {
   if (a === b) return true;

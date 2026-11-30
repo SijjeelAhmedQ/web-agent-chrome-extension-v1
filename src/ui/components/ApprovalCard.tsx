@@ -1,5 +1,5 @@
 import { Button, Input } from 'antd';
-import { MessageCircleQuestion, ShieldAlert } from 'lucide-react';
+import { ChevronRight, MessageCircleQuestion, ShieldAlert } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { ApprovalAnswer, ApprovalPrompt } from '@/agent/runtime/events';
 
@@ -31,11 +31,12 @@ function QuestionCard({ prompt, onRespond }: { prompt: ApprovalPrompt; onRespond
           {prompt.title}
         </div>
         {options.length > 0 && (
-          <div className="approval-options" role="group" aria-label="Choices">
+          <div className="approval-options" role="group" aria-label="Choose one">
             {options.map((o) => (
-              <Button key={o} size="small" onClick={() => onRespond(o)}>
-                {o}
-              </Button>
+              <button key={o} type="button" className="approval-choice" onClick={() => onRespond(o)} title={o}>
+                <span className="approval-choice-text">{o}</span>
+                <ChevronRight className="approval-choice-go" size={16} aria-hidden />
+              </button>
             ))}
           </div>
         )}
