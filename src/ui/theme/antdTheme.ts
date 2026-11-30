@@ -66,6 +66,8 @@ export function buildAntdTheme(mode: Mode, large: boolean): ThemeConfig {
         primaryShadow: 'none',
         defaultShadow: 'none',
         dangerShadow: 'none',
+        // White on red in both themes (the theme's "light solid" text is dark in dark mode).
+        dangerColor: '#ffffff',
         paddingInline: 16,
         defaultBorderColor: c.border,
         defaultBg: c.surface,
@@ -88,7 +90,9 @@ export function buildAntdTheme(mode: Mode, large: boolean): ThemeConfig {
         trackPadding: 3,
       },
       Switch: { trackHeight: 22, handleSize: 18, trackMinWidth: 40 },
-      Tooltip: { fontSize: 12.5, borderRadius: 8, paddingSM: 10 },
+      // Its own colours: the theme's "light solid" text is dark in dark mode (it sits on the white primary buttons),
+      // and on the tooltip's dark grey it could hardly be read.
+      Tooltip: { fontSize: 12.5, borderRadius: 8, paddingSM: 10, colorBgSpotlight: dark ? '#3a3a3a' : '#0d0d0d', colorTextLightSolid: dark ? '#fafafa' : '#ffffff' },
       Dropdown: { paddingBlock: 6, borderRadiusLG: 14 },
       Drawer: { footerPaddingBlock: 14, footerPaddingInline: 20, colorBgElevated: dark ? '#1a1a1a' : '#ffffff' },
       Modal: { borderRadiusLG: radius.xl, contentBg: c.elevated, headerBg: c.elevated, footerBg: 'transparent' },
