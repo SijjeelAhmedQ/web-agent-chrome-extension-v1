@@ -109,3 +109,11 @@ describe('the same form, opened from another row', () => {
     expect(madeUpId('Date of Birth')).toBe(false);
   });
 });
+
+describe('a button that sends at once', () => {
+  it('is known by its name starting with the sending', async () => {
+    const { SENDS_NOW } = await import('./crawler/crawlRun');
+    for (const n of ['Email invoice', 'Email receipt', 'Send Message', 'Resend invite — email the login invitation again', 'Notify practice member', 'SMS reminder']) expect(SENDS_NOW.test(n)).toBe(true);
+    for (const n of ['Staff messages', 'New message', 'Open Messages', 'Email settings', 'Save', 'Practice member reminder settings']) expect(SENDS_NOW.test(n)).toBe(false);
+  });
+});

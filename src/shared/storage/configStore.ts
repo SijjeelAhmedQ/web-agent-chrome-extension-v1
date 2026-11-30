@@ -1,3 +1,4 @@
+import { withoutDuplicates } from '@/shared/utils/knowledgeKeys';
 import { BUILT_IN_AGENTS, BUILT_IN_SITES, BUILT_IN_SKILLS, BUILT_IN_STAMP } from '../constants/builtIn';
 import { defaultConfig, DEFAULT_SETTINGS } from '../constants/defaults';
 import { DEFAULT_DECISION_MODEL, DEFAULT_PICKABLE_MODELS } from '../constants/providers';
@@ -179,7 +180,7 @@ export function normalizeKnowledgeBase(raw: Partial<KnowledgeBase>): KnowledgeBa
     sites: Array.isArray(raw.sites) ? raw.sites : [],
     startUrl: raw.startUrl ?? '',
     enabled: raw.enabled ?? true,
-    entries: Array.isArray(raw.entries) ? raw.entries.map((k) => ({ ...k, enabled: k.enabled ?? true })) : [],
+    entries: Array.isArray(raw.entries) ? withoutDuplicates(raw.entries.map((k) => ({ ...k, enabled: k.enabled ?? true }))) : [],
     neverClick: Array.isArray(raw.neverClick) ? raw.neverClick : [],
     pages: Array.isArray(raw.pages) ? raw.pages : [],
     ...(raw.lastCrawlAt ? { lastCrawlAt: raw.lastCrawlAt } : {}),

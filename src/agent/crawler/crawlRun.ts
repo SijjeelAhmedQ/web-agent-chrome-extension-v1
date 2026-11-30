@@ -334,8 +334,14 @@ const HOLD_BACK = /\b(cancel|back|close|no|open|view|use (this|existing)|merge|d
 const AT_LEAST_ONE = /\b(at least one|(select|choose|pick|tick) (a|an|one)\b)/i;
 const ASK_WORDS = new Set(['select', 'least', 'one', 'choose', 'pick', 'tick', 'please', 'the', 'and']);
 
+/** A button that sends at once — its name starts with the sending (“Email invoice”, “Send Message”, “Resend invite”). */
+export const SENDS_NOW = /^(send|resend|re-send|e-?mail|sms|text|invite|notify|remind|forward|share)\b(?!.*\b(settings|templates?|log|history)\b)/i;
+
 /** Roles a form's error is never fixed in by typing. */
 const NOT_A_FIELD = new Set(['button', 'link', 'tab', 'menuitem', 'clickable', 'treeitem']);
+
+/** A button that takes a search's result into the form. */
+const TAKES_RESULT = /^(use|select|choose|pick|link|apply|add)\b(?!.*\b(all|filter)\b)/i;
 
 /** What a search says when it found nothing. */
 const NOTHING_FOUND = /\bno (matching|results?|records?|matches)\b|\bnot found\b|\bnothing (was )?found\b|\b0 results\b/i;
@@ -425,8 +431,9 @@ export class CrawlRun {
   }
 
   /** How far it goes: on a test site, everything. */
+  /** On a test site a pop-up opened from a pop-up is explored down to six levels (an invoice's “ACC paid” and “Write off” were the fourth, left). */
   private get lim() {
-    return this.full ? { tabs: 30, menu: 50, clicks: Math.max(this.s.clicksPerPage, 400), depth: 3, fields: 300, dropdowns: 150 } : { tabs: 6, menu: 10, clicks: this.s.clicksPerPage, depth: 1, fields: MAX_FIELDS, dropdowns: MAX_DROPDOWNS };
+    return this.full ? { tabs: 30, menu: 50, clicks: Math.max(this.s.clicksPerPage, 400), depth: 6, fields: 300, dropdowns: 150 } : { tabs: 6, menu: 10, clicks: this.s.clicksPerPage, depth: 1, fields: MAX_FIELDS, dropdowns: MAX_DROPDOWNS };
   }
 
   /** A control left alone, and why: in the coverage report. */
@@ -447,7 +454,16 @@ export class CrawlRun {
     if (own) return own;
     if (!this.full) return dangerOf(el, this.s.askWords);
     if (rowOf(el) && SENDS.test(labelOf(el)) && !mentionsProtected(`${el.context ?? ''}`, [this.s.name])) return 'sends to a real person (a row of real data)';
+    // “Email invoice” in a real member's invoice (the server refused it — luck, not a guard): a button that sends is
+    // pressed only where the test e-mail or phone shows — sends go only to those.
+    if (SENDS_NOW.test(labelOf(el).trim()) && !this.testContactIn(where)) return 'sends to a real person (no test e-mail or phone here)';
     return null;
+  }
+
+  /** The test e-mail or phone (or one the crawl typed) in this text. */
+  private testContactIn(text: string): boolean {
+    const contacts = text.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+|\+?\d[\d ]{6,}\d/g) ?? [];
+    return contacts.some((c) => isTestContact(c, this.s) || this.typed.has(c.trim()));
   }
 
   /**
@@ -918,6 +934,14 @@ export class CrawlRun {
 
   private async read(): Promise<PageSnapshot> {
     return this.browser.send({ kind: 'snapshot', mode: 'content', maxElements: 400, maxTextChars: 14_000 });
+  }
+
+  /**
+   * Every control, for a drawer over a drawer over a long list: the first 400 were the list and the form behind, and a
+   * search's “Use record” — the last thing on the page — was never seen.
+   */
+  private async readAll(): Promise<PageSnapshot> {
+    return this.browser.send({ kind: 'snapshot', mode: 'content', maxElements: 1500, maxTextChars: 14_000 });
   }
 
   /**
@@ -1510,7 +1534,7 @@ export class CrawlRun {
       // sidebar folding, nor the next week or page of the same list — and a screen seen before is not new.
       const label = labelOf(el);
       const after = await this.read().catch(() => null);
-      if (after && (!isSameScreen(label, this.s.sameScreenWords) || (this.full && /(more|expand|show|view all|see all|details)/i.test(label))) && differs(after, capture)) {
+      if (after && (!isSameScreen(label, this.s.sameScreenWords) || (this.full && /\b(more|expand|show|view all|see all|details)\b/i.test(label))) && differs(after, capture)) {
         const sig = screenSignature(after);
         if (this.screens.has(sig)) return `shows the “${after.headings[0] ?? label}” screen`;
         this.screens.add(sig);
@@ -1522,7 +1546,7 @@ export class CrawlRun {
         }
         return `shows a new screen: ${after.headings.slice(0, 4).join(', ') || 'the content changes'}`;
       }
-      if (after && /(sidebar|side bar|collapse|expand|fold|unfold|panel|navigation|nav|hamburger)/i.test(label)) return `folds or unfolds that part of the page (the same page${differs(after, capture) ? '; what shows changes' : ''})`;
+      if (after && /\b(sidebar|side bar|collapse|expand|fold|unfold|panel|navigation|nav|hamburger)\b/i.test(label)) return `folds or unfolds that part of the page (the same page${differs(after, capture) ? '; what shows changes' : ''})`;
       if (after && isSameScreen(label, this.s.sameScreenWords)) return `changes what the list or calendar shows (${after.headings.slice(0, 2).join(', ') || 'same page'})`;
       const added = settled.effect?.added ?? [];
       return added.length ? `shows: ${added.slice(0, 4).join(' | ')}` : 'no visible change';
@@ -1817,7 +1841,7 @@ export class CrawlRun {
    * value like it was seen.
    */
   private async searchWithReal(button: ElementInfo, top: DialogInfo, capture: PageCapture): Promise<string | null> {
-    const snap = await this.read().catch(() => null);
+    const snap = await this.readAll().catch(() => null);
     if (!snap) return null;
     // What the site has shown anywhere: its pages, what its forms said (“Not a valid NHI … e.g. ZZZ0016”), and what was
     // learned of it before — a value of its own shape is in one of them.
@@ -1851,17 +1875,11 @@ export class CrawlRun {
     const found = (settled.effect?.added ?? []).map((t) => t.trim()).filter((t) => t && t.length < 300).slice(0, 8);
     let story = `with ${typedIn.join(', ')} (a value seen on the site) it shows: ${found.join(' | ') || 'no visible change'}`;
     // A result to choose (“Use this NHI”, a row of results): the first one chosen, and what that did.
-    const after = await this.read().catch(() => null);
-    const choice = after?.elements.find(
-      (e) =>
-        popupHas(top, e) &&
-        CLICKABLE.has(e.role) &&
-        e.role !== 'tab' &&
-        !e.disabled &&
-        !before.has(`${e.role}|${labelOf(e)}`) &&
-        !CLOSE_BUTTON.test(labelOf(e).trim()) &&
-        !this.dangerHere(e, top.title),
-    );
+    const after = await this.readAll().catch(() => null);
+    const pickable = (e: ElementInfo) => popupHas(top, e) && CLICKABLE.has(e.role) && e.role !== 'tab' && !e.disabled && !CLOSE_BUTTON.test(labelOf(e).trim()) && !this.dangerHere(e, top.title);
+    // A new button the results brought — or, the pop-up opened again with the last results in it, one that takes a
+    // result (“Use record”, “Select”), which was there before too.
+    const choice = after?.elements.find((e) => pickable(e) && !before.has(`${e.role}|${labelOf(e)}`)) ?? after?.elements.find((e) => pickable(e) && TAKES_RESULT.test(labelOf(e).trim()));
     if (choice) {
       await this.browser.send({ kind: 'click', id: choice.id, highlight: this.o.config.settings.highlightActions }).catch(() => undefined);
       const picked = await this.browser.settleAfterAction(capture.url, this.abort.signal);

@@ -118,3 +118,15 @@ describe('choices the answer names in its own words', () => {
     expect(pick?.options).toEqual(['New Zealand European', 'Māori', 'Samoan', 'Cook Islands Māori', 'Tongan', 'Niuean', 'Chinese', 'Indian', 'Other']);
   });
 });
+
+describe('the same way to a page, worded differently', () => {
+  it('is one entry: the newest, or the user’s own', async () => {
+    const { withoutDuplicates, entryKey } = await import('@/shared/utils/knowledgeKeys');
+    expect(entryKey('navigation', 'How to reach the Diagnoses page')).toBe(entryKey('navigation', 'Reach Diagnoses'));
+    expect(entryKey('navigation', 'How to reach the Critique page')).not.toBe(entryKey('navigation', 'How to reach the Critique tab'));
+    expect(entryKey('rule', 'Add holiday requirements')).not.toBe(entryKey('rule', 'Add holiday — field formats'));
+    const e = (title: string, updatedAt: number, source?: 'md') => ({ kind: 'navigation' as const, title, updatedAt, source });
+    const kept = withoutDuplicates([e('How to reach Diagnoses', 1), e('How to reach the Diagnoses page', 5), e('Reach Roster define', 9, 'md'), e('How to reach Roster define', 10)]);
+    expect(kept.map((x) => x.title)).toEqual(['How to reach the Diagnoses page', 'Reach Roster define']);
+  });
+});

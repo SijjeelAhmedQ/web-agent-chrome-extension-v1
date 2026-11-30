@@ -17,8 +17,8 @@ export interface ProposedEntry {
   update?: boolean;
 }
 
-const normTitle = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-export const entryKey = (kind: KnowledgeKind, title: string) => `${kind}:${normTitle(title)}`;
+import { entryKey, normTitle, withoutDuplicates } from '@/shared/utils/knowledgeKeys';
+export { entryKey, withoutDuplicates };
 
 /** The gathered knowledge base for this address, if there is one that is on. */
 export function knowledgeBaseFor(config: Pick<AppConfig, 'knowledgeBases'>, url: string): KnowledgeBase | undefined {
@@ -131,5 +131,5 @@ export function mergeIntoBase(
   for (const n of neverClick.map((x) => x.trim()).filter(Boolean)) if (!never.some((x) => x.toLowerCase() === n.toLowerCase())) never.push(n);
   const seen = new Set(kb.pages.map((p) => p.url));
   const allPages = [...kb.pages, ...pages.filter((p) => !seen.has(p.url))].slice(-500);
-  return { kb: { ...kb, entries, neverClick: never, pages: allPages, ...(source === 'crawl' ? { lastCrawlAt: now } : {}), updatedAt: now }, added, updated, kept };
+  return { kb: { ...kb, entries: withoutDuplicates(entries), neverClick: never, pages: allPages, ...(source === 'crawl' ? { lastCrawlAt: now } : {}), updatedAt: now }, added, updated, kept };
 }
