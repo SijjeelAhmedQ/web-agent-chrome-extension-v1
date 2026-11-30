@@ -171,6 +171,12 @@ export function knowledgeBudget(contextTokens: number | undefined): number {
 const MAX_KNOWLEDGE = 16_000;
 /** The crawl's own rules, one per form (and page): read when that form is used, not listed by name. */
 const FORM_RULE = /\s[—-]\s(what its buttons do|field formats)\s*$/i;
+/**
+ * A request only about the page on screen — to read it out, not to work it: “Summarize this page”, “What's on this
+ * screen?”, “Explain this page”. Not one that goes on to do something (“…and then add a tag”).
+ */
+export const ABOUT_THIS_PAGE = /^(please\s+|can you\s+|could you\s+)?(summari[sz]e|explain|describe|tell me about|what(?:'s| is)(?: on)?|read(?: out)?|give me an overview of)\s+(this|the current|the|current)\s+(page|screen|tab)\s*[.?!]*$/i;
+
 /** The crawl's site map: every page of the menu and the way to it. */
 const SITE_MAP = /^site map\b/i;
 
@@ -178,6 +184,19 @@ const SITE_MAP = /^site map\b/i;
 export function knowledgeSection(profiles: SiteProfile[], request: string, budget = 12_000, small = false, here?: string): { text: string; left: number } {
   const entries = activeKnowledge(profiles);
   if (!entries.length && !profiles.some((p) => p.neverClick?.length)) return { text: '', left: 0 };
+  // A request about the page on screen and nothing else (“Summarize this page.”): this page's own entry only — the
+  // site's rules and workflows were 7,800 tokens of a 17,400-token call that only read the page.
+  if (here && ABOUT_THIS_PAGE.test(request.trim())) {
+    const herePath = pathOfUrl(here);
+    const mine = entries.filter((e) => e.kind === 'page' && !!herePath && entryPath(e, entries) === herePath);
+    const names = profiles.map((p) => p.name).join(', ');
+    const text = [
+      `## What the user has taught you about ${names}`,
+      'The request is about the page on screen: what follows is this page’s entry only. For anything else about the site, call site_knowledge with a topic.',
+      ...mine.flatMap((e) => ['', formatEntry(e)]),
+    ].join('\n');
+    return { text, left: entries.length - mine.length };
+  }
   // What the request is about goes in first: entries whose title (or example) shares a word with it — its rules
   // and pages, then its workflows, best match first — then the entries those name (“Handle the pop-ups as the
   // "Pop-ups when a consult opens" rule says”), then the site's navigation and other rules while there is room.

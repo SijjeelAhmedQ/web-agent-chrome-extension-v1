@@ -130,3 +130,21 @@ describe('the same way to a page, worded differently', () => {
     expect(kept.map((x) => x.title)).toEqual(['How to reach the Diagnoses page', 'Reach Roster define']);
   });
 });
+
+describe('a request only about the page on screen', () => {
+  it('gets this page’s entry only', async () => {
+    const { ABOUT_THIS_PAGE, knowledgeSection } = await import('./planner/siteKnowledge');
+    for (const r of ['Summarize this page.', 'summarize this page', 'Explain this screen', 'What is on this page?', 'Can you describe the current page']) expect(ABOUT_THIS_PAGE.test(r)).toBe(true);
+    for (const r of ['Summarize this page and add a tag', 'summarize all the activities', 'open the tags page', 'edit jane doe']) expect(ABOUT_THIS_PAGE.test(r)).toBe(false);
+    const knowledge = [
+      { id: 'p1', kind: 'page', title: 'Tags page', content: 'Address: /tags. Lists the tags.', enabled: true, createdAt: 0, updatedAt: 0 },
+      { id: 'r1', kind: 'rule', title: 'Tags are deactivated', content: 'x '.repeat(500), enabled: true, createdAt: 0, updatedAt: 0 },
+      { id: 'w1', kind: 'workflow', title: 'Add a tag', content: 'y '.repeat(500), enabled: true, createdAt: 0, updatedAt: 0 },
+    ];
+    const profile = { id: 's', name: 'site', hosts: ['site.test'], knowledge } as never;
+    const { text } = knowledgeSection([profile], 'Summarize this page.', 16_000, false, 'https://site.test/tags');
+    expect(text).toContain('Lists the tags');
+    expect(text).not.toContain('x x x');
+    expect(text.length).toBeLessThan(500);
+  });
+});
