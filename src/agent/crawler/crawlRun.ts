@@ -326,6 +326,10 @@ export function itemSeries(labels: string[]): Map<string, string> {
   return out;
 }
 
+/** A question over a form that lets it go ahead (“Create anyway”, “Continue”, “Yes, save”) — and ones that hold it back. */
+const GO_AHEAD = /\b(continue|anyway|proceed|go ahead|yes|confirm|create|save|add|ok|submit)\b/i;
+const HOLD_BACK = /\b(cancel|back|close|no|open|view|use (this|existing)|merge|discard|keep editing)\b/i;
+
 /** A form asking for one of a group (“Select at least one appointment day”, “Choose a day”). */
 const AT_LEAST_ONE = /\b(at least one|(select|choose|pick|tick) (a|an|one)\b)/i;
 const ASK_WORDS = new Set(['select', 'least', 'one', 'choose', 'pick', 'tick', 'please', 'the', 'and']);
@@ -344,6 +348,12 @@ export function valueLike(example: string, texts: (string | undefined)[]): strin
   const sample = example.match(/\b(?=[A-Za-z0-9-]*\d)[A-Za-z0-9-]{4,}\b/)?.[0];
   if (!sample) return null;
   const shape = sample.replace(/[A-Z]/g, '[A-Z]').replace(/[a-z]/g, '[a-z]').replace(/\d/g, '\\d');
+  // The site's own example first (“Not a valid NHI … e.g. ZZZ0016”) — not one the crawl once typed and was refused.
+  const given = new RegExp(`\\b(?:e\\.\\s?g\\.?|for example|such as)\\s*[:,]?\\s*(${shape})(?![A-Za-z0-9-])`, 'i');
+  for (const t of texts) {
+    const m = t?.match(given)?.[1];
+    if (m && m !== sample) return m;
+  }
   const re = new RegExp(`(?<![A-Za-z0-9-])${shape}(?![A-Za-z0-9-])`, 'g');
   for (const t of texts) for (const m of t?.match(re) ?? []) if (m !== sample) return m;
   return null;
@@ -1789,7 +1799,9 @@ export class CrawlRun {
       }
       const said = shown.length ? `shows: ${shown.join(' | ')}` : 'no visible change';
       // A search that found nothing with the test value (“No matching NHI record”): searched again with a real one.
-      if (still && NOTHING_FOUND.test(`${shown.join(' ')} ${still.fullText ?? still.text ?? ''}`)) {
+      // So is a search that showed nothing at all, or asked for a value (“Enter an NHI number to search”).
+      const searched = /\b(search|find|look\s?up)\b/i.test(label) && (!shown.length || shown.some((t) => /\benter\b|\btype\b/i.test(t)));
+      if (still && (searched || NOTHING_FOUND.test(`${shown.join(' ')} ${still.fullText ?? still.text ?? ''}`))) {
         const real = await this.searchWithReal(b, still, capture);
         if (real) return `${said} — ${real}`;
       }
@@ -1807,11 +1819,23 @@ export class CrawlRun {
   private async searchWithReal(button: ElementInfo, top: DialogInfo, capture: PageCapture): Promise<string | null> {
     const snap = await this.read().catch(() => null);
     if (!snap) return null;
-    const texts = [capture.text, ...this.state.captures.map((c) => c.text), ...this.state.captures.flatMap((c) => c.clicks)];
+    // What the site has shown anywhere: its pages, what its forms said (“Not a valid NHI … e.g. ZZZ0016”), and what was
+    // learned of it before — a value of its own shape is in one of them.
+    const texts = [
+      capture.text,
+      ...capture.dialogs,
+      ...this.state.captures.flatMap((c) => [c.text, ...c.clicks, ...c.dialogs]),
+      ...(this.o.existing?.entries ?? []).map((e) => e.content),
+    ];
     const fields = snap.elements.filter((e) => popupHas(top, e) && (e.role === 'textbox' || e.role === 'searchbox') && !e.disabled);
     const typedIn: string[] = [];
     for (const e of fields) {
-      const value = valueLike(`${e.placeholder ?? ''} ${e.label ?? ''}`, texts);
+      // The field's example: its own placeholder or help, the pop-up's line for it (“NHI number: ABC1235” — the
+      // nested drawer's field came without a placeholder), or a field of the same name elsewhere (“e.g. ABC1235”).
+      const name = labelOf(e).toLowerCase();
+      const formLine = (top.form ?? []).find((l) => l.toLowerCase().includes(name)) ?? '';
+      const twin = snap.elements.find((x) => x.id !== e.id && labelOf(x).toLowerCase() === name && x.placeholder)?.placeholder ?? '';
+      const value = valueLike(`${e.placeholder ?? ''} ${e.hint ?? ''} ${e.label ?? ''} ${formLine} ${twin}`, texts);
       if (!value) continue;
       await this.browser.send({ kind: 'type', id: e.id, text: value, clear: true, highlight: this.o.config.settings.highlightActions }).catch(() => undefined);
       typedIn.push(`“${labelOf(e)}” = “${value}”`);
@@ -2211,6 +2235,27 @@ export class CrawlRun {
       if (!still) {
         story.push(attempt === 1 ? 'it closed — saved (test record added)' : `try ${attempt}: it closed — saved (test record added)`);
         break;
+      }
+      // A question over the form (“Possible duplicate practice member — check before continuing”): read, and its
+      // go-ahead pressed (“Create anyway”, “Continue”) — not one that goes back or opens the other record.
+      const asks = dialogs.find((d) => d.onTop && d.title !== top.title && !this.exploring.has(d.title));
+      if (asks) {
+        const snap = await this.read().catch(() => null);
+        const own = (snap?.elements ?? []).filter((e) => popupHas(asks, e) && CLICKABLE.has(e.role) && !e.disabled && e.id !== asks.close?.id);
+        const go = own.find((e) => GO_AHEAD.test(labelOf(e)) && !HOLD_BACK.test(labelOf(e)) && !this.dangerHere(e, asks.title, asks.title));
+        const text = (asks.fullText ?? asks.text ?? '').replace(/\s+/g, ' ').slice(0, 300);
+        if (!go) {
+          story.push(`${attempt === 1 ? '' : `try ${attempt}: `}it asked “${asks.title}”: ${text} — buttons: ${own.map((e) => `“${labelOf(e)}”`).join(', ') || 'none'}; none of them goes ahead`);
+          await this.closeOne(asks);
+          break;
+        }
+        await this.browser.send({ kind: 'click', id: go.id, highlight: this.o.config.settings.highlightActions }).catch(() => undefined);
+        await this.browser.send({ kind: 'settle', quietMs: 600, timeoutMs: 7000 }).catch(() => null);
+        const after = await this.browser.send({ kind: 'dialogs', waitMs: 400 }).catch(() => ({ dialogs: [] as DialogInfo[] }));
+        const open = after.dialogs.some((d) => d.title === top.title);
+        story.push(`${attempt === 1 ? '' : `try ${attempt}: `}it asked “${asks.title}” (${text}); pressing “${labelOf(go)}” ${open ? 'went back to the form' : 'saved it — the form closed (test record added)'}`);
+        if (!open) break;
+        continue;
       }
       // The server took it and the form stays open (“Save & Add More”: saved, and empty again for the next).
       const wrote = calls.filter((c) => c.ok && /^(POST|PUT|PATCH)$/i.test(c.method));

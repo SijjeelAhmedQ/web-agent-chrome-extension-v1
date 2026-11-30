@@ -76,6 +76,8 @@ describe('a search that found nothing with the test value', () => {
     expect(valueLike('NHI number e.g. ABC1235', pages)).toBe('ZZZ0016');
     expect(valueLike('NHI number e.g. ABC1235', ['ABC1235 only the example'])).toBeNull();
     expect(valueLike('Search by name', pages)).toBeNull();
+    // The site's own example before one the crawl typed and had refused.
+    expect(valueLike('e.g. ABC1235', ['fixed “NHI Number” → CMJ0478', 'Not a valid NHI: 7 characters (e.g. ZZZ0016)'])).toBe('ZZZ0016');
   });
 });
 
