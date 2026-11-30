@@ -62,6 +62,9 @@ export function describeElement(el: Element): ElementInfo {
 
   const ariaChecked = el.getAttribute('aria-checked');
   if (ariaChecked) info.checked = ariaChecked === 'true';
+  // A toggle button (a day of “Appointment days”): on or off.
+  const ariaPressed = el.getAttribute('aria-pressed');
+  if (ariaPressed === 'true' || ariaPressed === 'false') info.pressed = ariaPressed === 'true';
   const ariaSelected = el.getAttribute('aria-selected');
   if (ariaSelected === 'true') info.selected = true;
   const ariaExpanded = el.getAttribute('aria-expanded');

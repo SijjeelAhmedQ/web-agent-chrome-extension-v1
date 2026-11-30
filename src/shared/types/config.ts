@@ -296,6 +296,15 @@ export interface CrawlerSettings {
   askWords: string[];
   /** Words of controls that only page through the same list or fold a panel (next, week, toggle sidebar…): not new screens. */
   sameScreenWords: string[];
+  /**
+   * Test sites (hosts) where it learns everything with nothing held back: every button clicked — in pop-ups and the
+   * pop-ups they open too — every form saved (edit forms too), deletes and sends tried; sends only to the test
+   * e-mail and phone above. Never a sign-out, and never anything of a name in `protectedNames`. Other sites: the
+   * careful mode above.
+   */
+  fullAccessSites?: string[];
+  /** Never deleted, deactivated or edited, on any site: the user's own account (their name as the site shows it). */
+  protectedNames?: string[];
 }
 
 export type ToolParamType = 'string' | 'number' | 'boolean';

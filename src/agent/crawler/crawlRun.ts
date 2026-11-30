@@ -13,7 +13,7 @@ import { meteredClient } from '../runtime/costLog';
 import { saveCrawl, type SavedCrawl } from './savedCrawl';
 import { addProposals, hostOf, type ProposedEntry } from './merge';
 import { budgetFor, pagePrompt, parseWritten, sitePrompt, type PageCapture } from './prompts';
-import { controlNames, dangerOf, mergedControls, dummyFor, exampleIn, fieldFormat, formName, isSameScreen, sampleValue } from './risk';
+import { controlNames, dangerOf, fullAccessDanger, isTestContact, mentionsProtected, mergedControls, dummyFor, exampleIn, fieldFormat, formName, isSameScreen, sampleValue, SENDS } from './risk';
 import { isLoginUrl, isLogoutUrl, normalizeUrl, pageOfScreen, sameSite, templateOf } from './urls';
 
 /**
@@ -77,6 +77,18 @@ export interface CrawlState {
   /** Minutes spent exploring (time it waited for the user not counted), and the limit (0: none). */
   minutes: number;
   timeLimit: number;
+  /** What was seen and clicked, and what was left and why — so nothing is left without saying (at the end). */
+  coverage?: CrawlCoverage;
+}
+
+export interface CrawlCoverage {
+  /** Controls seen on pages and in pop-ups. */
+  seen: number;
+  clicked: number;
+  /** Not clicked because the same control was clicked already (another page, another tab, one of a series). */
+  known?: number;
+  /** What was not clicked, by why. */
+  left: { why: string; names: string[] }[];
 }
 
 export interface CrawlOptions {
@@ -123,6 +135,14 @@ export interface ExploreState {
   limit: number;
   /** Exploring time used so far. */
   usedMs: number;
+  /** What each form's and page's buttons did, the fields' formats, what changes data, what was typed, and the count —
+   *  kept too, or a crawl carried on writes its rules from the pages after the pause only. */
+  buttonLines?: [string, [string, string][]][];
+  formats?: [string, [string, string][]][];
+  changesData?: string[];
+  typed?: string[];
+  popupTried?: [string, string[]][];
+  coverage?: { seen: number; clicked: number; known: number; left: [string, string[]][] };
 }
 
 const MAX_LOG = 80;
@@ -165,8 +185,8 @@ export const isTimeField = (e: Pick<ElementInfo, 'role' | 'type' | 'name' | 'lab
     (['textbox', 'button', 'combobox'].includes(e.role) && /\btime\b|^\s*(start|end|starts|ends|start at|ends at)\s*\*?\s*$/i.test(`${e.label || e.name}`)));
 
 /** A test time the way the field takes it: 10:30 (an end 11:00), with AM/PM when its mask shows one. */
-export function timeFor(e: Pick<ElementInfo, 'type' | 'name' | 'label' | 'placeholder'>): string {
-  const end = /\b(end|ends|finish|to|until)\b/i.test(`${e.name} ${e.label ?? ''}`);
+export function timeFor(e: Pick<ElementInfo, 'type' | 'name' | 'label' | 'placeholder'>, second = false): string {
+  const end = second || /\b(end|ends|finish|to|until)\b/i.test(`${e.name} ${e.label ?? ''}`);
   const t = end ? '11:00' : '10:30';
   return (e.type ?? '').toLowerCase() !== 'time' && /\b(am|pm|a|p)\b|aa|tt/i.test(e.placeholder ?? '') ? `${t} AM` : t;
 }
@@ -195,6 +215,8 @@ export function mentions(message: string, label: string): boolean {
   const l = label.replace(/[*:]/g, '').trim().toLowerCase();
   if (l.length > 2 && m.includes(l)) return true;
   const words = l.split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3 && !GENERIC_WORDS.has(w));
+  // A field named by one common word (“Date”): that word, whole (“already exists on that date”).
+  if (!words.length && /^[\p{L}]{3,}$/u.test(l)) words.push(l);
   return words.some((w) => new RegExp(`(^|[^\\p{L}\\p{N}])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}\\p{N}])`, 'u').test(m));
 }
 const GENERIC_WORDS = new Set(['number', 'name', 'date', 'field', 'the', 'and', 'for', 'type', 'code', 'select', 'choose', 'enter', 'your', 'new', 'add', 'value']);
@@ -238,6 +260,100 @@ export const isDropdown = (e: Pick<ElementInfo, 'role' | 'expanded' | 'readonly'
 /** A control of this pop-up (by the pop-up the page put it in, or its title) — never one of the page behind it. */
 const popupHas = (top: DialogInfo, e: ElementInfo) => !!e.inBlockingPopup || (!!top.title && (e.inDialog === top.title || !!e.context?.includes(top.title)));
 
+/**
+ * Opens a pop-up again to try its next button; null when it can't. `fill`: its fields filled again too — only for a
+ * save (filling a form of 25 fields again before every button kept one page's drawers for twenty minutes).
+ */
+type Reopen = (fill?: boolean) => Promise<{ top: DialogInfo; inside: PageSnapshot } | null>;
+/**
+ * A row's control without the record in its name: “Open jane doe’s profile” and “Open Mary Major’s profile” are one
+ * kind (“open #’s profile”) — every row was tried, seven drawers opened for the same thing.
+ */
+export function rowKindOf(label: string, context: string): string {
+  const quoted = context.match(/“([^”]*)”/)?.[1] ?? context;
+  const words = new Set(quoted.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 2));
+  return label
+    .toLowerCase()
+    .split(/(\s+)/)
+    .map((w) => {
+      const bare = w.replace(/[’']s$/, '').replace(/[^\p{L}\p{N}]/gu, '');
+      return bare && words.has(bare) ? w.replace(bare, '#') : w;
+    })
+    .join('')
+    .replace(/\d+/g, '#');
+}
+
+/** A name a framework made up (“mantine-ul5hxrzr8”, “radix-:r3:”, “input-17”): not the field's own. */
+export const madeUpId = (name: string) => /^(mantine|radix|headlessui|mui|chakra|react-select|rc|input|field|ant)[-_:][\w:-]*\d[\w:-]*$/i.test(name.trim());
+
+/**
+ * A pop-up's buttons, one for each item of a list in it (“Remove PM Referral”, “Pin PM Referral after the name”,
+ * “Remove Walk in”…), by their kind (“remove #”, “pin # after the name”): an item's name shows in buttons of two kinds,
+ * or a kind has five or more. “Add note” and “Add file” are not a series.
+ */
+export function itemSeries(labels: string[]): Map<string, string> {
+  const words = labels.map((l) => l.trim().split(/\s+/));
+  const pairs: { i: number; kind: string; item: string }[] = [];
+  for (let i = 0; i < words.length; i++) {
+    for (let j = 0; j < words.length; j++) {
+      if (i === j) continue;
+      const a = words[i];
+      const b = words[j];
+      let p = 0;
+      while (p < a.length && p < b.length && a[p].toLowerCase() === b[p].toLowerCase()) p++;
+      let q = 0;
+      while (q < a.length - p && q < b.length - p && a[a.length - 1 - q].toLowerCase() === b[b.length - 1 - q].toLowerCase()) q++;
+      if (!p || a.length - p - q < 1 || b.length - p - q < 1) continue;
+      const kind = [...a.slice(0, p), '#', ...a.slice(a.length - q)].join(' ').toLowerCase();
+      pairs.push({ i, kind, item: a.slice(p, a.length - q).join(' ').toLowerCase() });
+    }
+  }
+  const members = new Map<string, Set<number>>();
+  const items = new Map<string, Set<string>>();
+  for (const { i, kind, item } of pairs) {
+    if (!members.has(kind)) members.set(kind, new Set());
+    members.get(kind)!.add(i);
+    if (!items.has(item)) items.set(item, new Set());
+    items.get(item)!.add(kind);
+  }
+  const out = new Map<string, string>();
+  for (const { i, kind, item } of pairs) {
+    if (out.has(labels[i])) continue;
+    const many = (members.get(kind)?.size ?? 0) >= 5;
+    const twoKinds = (items.get(item)?.size ?? 0) >= 2;
+    if (many || twoKinds) out.set(labels[i], kind);
+  }
+  return out;
+}
+
+/** A form asking for one of a group (“Select at least one appointment day”, “Choose a day”). */
+const AT_LEAST_ONE = /\b(at least one|(select|choose|pick|tick) (a|an|one)\b)/i;
+const ASK_WORDS = new Set(['select', 'least', 'one', 'choose', 'pick', 'tick', 'please', 'the', 'and']);
+
+/** Roles a form's error is never fixed in by typing. */
+const NOT_A_FIELD = new Set(['button', 'link', 'tab', 'menuitem', 'clickable', 'treeitem']);
+
+/** What a search says when it found nothing. */
+const NOTHING_FOUND = /\bno (matching|results?|records?|matches)\b|\bnot found\b|\bnothing (was )?found\b|\b0 results\b/i;
+
+/**
+ * A value the site shows that looks like a field's example (“e.g. ABC1235” → an NHI such as “ZZZ0016” seen on a page):
+ * the same letters and digits in the same places. Only an example with a digit — a name has no shape to go by.
+ */
+export function valueLike(example: string, texts: (string | undefined)[]): string | null {
+  const sample = example.match(/\b(?=[A-Za-z0-9-]*\d)[A-Za-z0-9-]{4,}\b/)?.[0];
+  if (!sample) return null;
+  const shape = sample.replace(/[A-Z]/g, '[A-Z]').replace(/[a-z]/g, '[a-z]').replace(/\d/g, '\\d');
+  const re = new RegExp(`(?<![A-Za-z0-9-])${shape}(?![A-Za-z0-9-])`, 'g');
+  for (const t of texts) for (const m of t?.match(re) ?? []) if (m !== sample) return m;
+  return null;
+}
+
+/** A pop-up's button that only closes it. */
+const CLOSE_BUTTON = /^(close|cancel|dismiss|×|✕|x|back)$/i;
+/** A button that saves the form it is in: Save, Create, Add…, “Save & Add More”. */
+const isSaveButton = (e: Pick<ElementInfo, 'role' | 'name'>) => e.role === 'button' && (SAVE_BUTTON.test(e.name.trim()) || /\bsave\b/i.test(e.name));
+
 /** A pop-up form's own finishing button (Save, Create, Add…). */
 const saveButtonIn = (top: DialogInfo, snap: PageSnapshot) => snap.elements.find((e) => e.role === 'button' && !e.disabled && popupHas(top, e) && SAVE_BUTTON.test(e.name.trim()));
 
@@ -277,6 +393,52 @@ export class CrawlRun {
   private pagesWithControls = 0;
   /** What a control (not a table row's) did, the last time it was clicked anywhere. */
   private anyOutcome = new Map<string, string>();
+  /** Values it typed itself: a form that holds only these may be sent. */
+  private typed = new Set<string>();
+  /** Controls that delete, save, send or sign out, wherever seen (pop-ups too): the chat agent asks before them. */
+  private changesData = new Set<string>();
+  /** What each pop-up's buttons did (pop-up → button → what it did): written as a rule of its own at the end. */
+  private popupButtonLines = new Map<string, Map<string, string>>();
+  /** Buttons of each pop-up already tried (pop-up title → names): once each, whichever tab or opening. */
+  private popupTried = new Map<string, Set<string>>();
+  /** Every control seen and clicked, and what was left and why: the coverage report. */
+  private cov = { seen: 0, clicked: 0, known: 0, left: new Map<string, Set<string>>() };
+  /** Pop-ups being explored now (the one a page's button opened, and those opened from it): going back to one is not a new one. */
+  private exploring = new Set<string>();
+
+  /**
+   * A test site the user lets it learn everything on (Crawler settings): every button, pop-up and nested pop-up,
+   * every form saved, deletes and sends tried — never a sign-out or the user's own account.
+   */
+  private get full(): boolean {
+    return !!this.state.host && (this.s.fullAccessSites ?? []).some((h) => h.trim() && hostOf(withScheme(h.trim())) === this.state.host);
+  }
+
+  /** How far it goes: on a test site, everything. */
+  private get lim() {
+    return this.full ? { tabs: 30, menu: 50, clicks: Math.max(this.s.clicksPerPage, 400), depth: 3, fields: 300, dropdowns: 150 } : { tabs: 6, menu: 10, clicks: this.s.clicksPerPage, depth: 1, fields: MAX_FIELDS, dropdowns: MAX_DROPDOWNS };
+  }
+
+  /** A control left alone, and why: in the coverage report. */
+  private leftAlone(why: string, name: string) {
+    const set = this.cov.left.get(why) ?? new Set<string>();
+    set.add(name);
+    this.cov.left.set(why, set);
+  }
+
+  /**
+   * Why this control is left alone here, or null to click it. On a test site only a sign-out, what could lock the user
+   * out and the user's own account; a row's “send” (to a real person) too. Elsewhere: what deletes, saves, sends…
+   */
+  private dangerHere(el: ElementInfo, where = '', title = where): string | null {
+    // Whatever is done with it, the chat agent asks before it: in “Controls that change data”.
+    if (dangerOf(el, this.s.askWords)) this.changesData.add(labelOf(el).trim());
+    const own = fullAccessDanger(el, this.s.protectedNames ?? [], where, title);
+    if (own) return own;
+    if (!this.full) return dangerOf(el, this.s.askWords);
+    if (rowOf(el) && SENDS.test(labelOf(el)) && !mentionsProtected(`${el.context ?? ''}`, [this.s.name])) return 'sends to a real person (a row of real data)';
+    return null;
+  }
 
   /**
    * A control of the site's frame — a header's or a sidebar's, on (nearly) every page: what it does was learned the
@@ -598,6 +760,12 @@ export class CrawlRun {
       loginPage: this.loginPage,
       limit: this.state.limit,
       usedMs: this.exploredMs(),
+      buttonLines: [...this.popupButtonLines].map(([k, v]) => [k, [...v]]),
+      formats: [...this.formats].map(([k, v]) => [k, [...v]]),
+      changesData: [...this.changesData],
+      typed: [...this.typed],
+      popupTried: [...this.popupTried].map(([k, v]) => [k, [...v]]),
+      coverage: { seen: this.cov.seen, clicked: this.cov.clicked, known: this.cov.known, left: [...this.cov.left].map(([k, v]) => [k, [...v]]) },
     };
   }
 
@@ -622,6 +790,12 @@ export class CrawlRun {
     for (const f of e.savedForms) this.savedForms.add(f);
     this.partOfPage = new Set(e.partOfPage);
     this.loginPage = e.loginPage;
+    this.popupButtonLines = new Map((e.buttonLines ?? []).map(([k, v]) => [k, new Map(v)]));
+    this.formats = new Map((e.formats ?? []).map(([k, v]) => [k, new Map(v)]));
+    this.changesData = new Set(e.changesData ?? []);
+    this.typed = new Set(e.typed ?? []);
+    this.popupTried = new Map((e.popupTried ?? []).map(([k, v]) => [k, new Set(v)]));
+    if (e.coverage) this.cov = { ...e.coverage, left: new Map(e.coverage.left.map(([k, v]) => [k, new Set(v)])) };
     this.exploreStart = Date.now() - e.usedMs;
     this.waitedMs = 0;
     this.set({ limit: e.limit, queued: this.queue.length, minutes: Math.floor(e.usedMs / 60_000) });
@@ -861,7 +1035,7 @@ export class CrawlRun {
     let dropdowns = 0;
     const radioGroups = new Set<string>();
     for (const el of snap.elements) {
-      if (filled >= MAX_FIELDS || this.stopping) break;
+      if (filled >= this.lim.fields || this.stopping) break;
       if (only && !only(el)) continue;
       const fill = !readOnly?.(el) && !el.disabled && !el.readonly;
       const label = el.label || el.name || el.placeholder || el.role;
@@ -873,7 +1047,7 @@ export class CrawlRun {
       // Tick boxes, switches and radio buttons: only in a pop-up form (on a page they often save at once — settings,
       // a list's row selection), and not a table's “select all”.
       if (el.role === 'checkbox' || el.role === 'switch' || el.role === 'radio') {
-        if (fill && popup !== undefined && !rowOf(el) && !/select all/i.test(label)) {
+        if (fill && (popup !== undefined || this.full) && !rowOf(el) && !/select all/i.test(label)) {
           const group = `${el.context ?? ''}`;
           const tick = el.role === 'radio' ? !radioGroups.has(group) && !snap.elements.some((r) => r.role === 'radio' && r.checked && `${r.context ?? ''}` === group) : !el.checked;
           if (el.role === 'radio') radioGroups.add(group);
@@ -881,7 +1055,15 @@ export class CrawlRun {
             await this.gate();
             this.set({ doing: `${el.role === 'radio' ? 'Choosing' : 'Ticking'} “${label}”` });
             const ok = await this.browser.send({ kind: 'click', id: el.id, highlight: this.o.config.settings.highlightActions }).then(() => true).catch(() => false);
-            capture.fields.push(`${el.role} “${label}”${required} — ${ok ? (el.role === 'radio' ? 'test choice made' : 'ticked as a test') : 'could not be ticked'}`);
+            // On a page (a test site's settings): what switching it does, then switched back as it was.
+            let after = '';
+            if (ok && popup === undefined && el.role !== 'radio') {
+              const settled = await this.browser.send({ kind: 'settle', quietMs: 500, timeoutMs: 4000 }).catch(() => null);
+              after = (settled?.effect?.added ?? []).map((t) => t.trim()).filter((t) => t && t.length < 200).slice(0, 3).join(' | ');
+              await this.browser.send({ kind: 'click', id: el.id, highlight: false }).catch(() => undefined);
+              await sleep(400, this.abort.signal);
+            }
+            capture.fields.push(`${el.role} “${label}”${required} — ${ok ? (el.role === 'radio' ? 'test choice made' : popup === undefined ? `switched as a test${after ? ` (it showed: ${after})` : ''}, then back` : 'ticked as a test') : 'could not be ticked'}`);
             if (ok) (filled++, (acted = true));
           } else capture.fields.push(`${el.role} “${label}”${required}${el.checked ? ' — on' : ''}`);
         } else capture.fields.push(`${el.role} “${label}”${required}${el.checked ? ' — on' : ''}`);
@@ -918,7 +1100,7 @@ export class CrawlRun {
       const value = fill ? (values?.get(el.id) ?? dummyFor(el, this.s)) : null;
       if (value === null) {
         let options = el.options ?? [];
-        if (!options.length && isDropdown(el) && dropdowns < MAX_DROPDOWNS && !this.stopping) {
+        if (!options.length && isDropdown(el) && dropdowns < this.lim.dropdowns && !this.stopping) {
           dropdowns++;
           options = await this.optionsOf(el).catch(() => []);
         }
@@ -950,6 +1132,7 @@ export class CrawlRun {
       try {
         this.set({ doing: `Typing a test value into “${label}”` });
         await this.browser.send({ kind: 'type', id: el.id, text: value, clear: false, highlight: this.o.config.settings.highlightActions });
+        this.typed.add(value.trim());
         const asks = [el.placeholder && `placeholder “${el.placeholder}”`, el.hint && `help “${el.hint}”`].filter(Boolean).join('; ');
         // The plain “Test” refused (“Use latitude,longitude, e.g. …” under OctansCare's Location): what the field
         // says is kept — the form's format — and its own example is typed in place of the word.
@@ -977,7 +1160,26 @@ export class CrawlRun {
         capture.fields.push(`${el.role} “${label}” (could not type into it)`);
       }
     }
+    // Fields a choice brought out (“Which half of the day” once “Half leave” is chosen): filled too — once.
+    if (popup !== undefined && filled && !this.fillingShown && !this.stopping) {
+      const key = (e: ElementInfo) => `${e.role}|${labelOf(e)}`;
+      const had = new Set(snap.elements.map(key));
+      const now = await this.read().catch(() => null);
+      const shown = (now?.elements ?? []).filter((e) => !had.has(key(e)) && (!only || only(e)) && (!CLICKABLE.has(e.role) || !!e.picks || e.role === 'switch'));
+      if (now && shown.length) {
+        this.fillingShown = true;
+        const ids = new Set(shown.map((e) => e.id));
+        try {
+          await this.fillForms(now, capture, (e) => ids.has(e.id), readOnly, popup, values);
+        } finally {
+          this.fillingShown = false;
+        }
+      }
+    }
   }
+
+  /** Filling the fields a choice brought out (one pass, not again from there). */
+  private fillingShown = false;
 
   /**
    * A pop-up a field opened on top of the form being filled (a search drawer, a confirm) — or, filling the page, any
@@ -1005,9 +1207,15 @@ export class CrawlRun {
    * A test time in a time field: typed (10:30, an end 11:00) — and when typing leaves it empty (a field that only
    * takes picks), the list of times it opens is read and one chosen (that time, else the first one offered).
    */
+  /** The time field filled last: a second one under the same label is the end of a window. */
+  private lastTime: { label: string; id: number; second: boolean } | null = null;
+
   private async fillTime(el: ElementInfo): Promise<string> {
     const label = el.label || el.name || el.placeholder || 'time';
-    const want = timeFor(el);
+    // Two times under one label (“Appointment window”: from – to): the second is the end, after the first.
+    const second = !!this.lastTime && this.lastTime.label === label && this.lastTime.id !== el.id && !this.lastTime.second;
+    this.lastTime = { label, id: el.id, second };
+    const want = timeFor(el, second);
     this.set({ doing: `Setting a test time in “${label}”` });
     await this.browser.send({ kind: 'type', id: el.id, text: want, clear: true, highlight: this.o.config.settings.highlightActions }).catch(() => undefined);
     await this.browser.send({ kind: 'key', key: 'Tab', id: el.id }).catch(() => undefined);
@@ -1031,14 +1239,14 @@ export class CrawlRun {
     return shown;
   }
 
-  private async fillDate(el: ElementInfo): Promise<string> {
+  private async fillDate(el: ElementInfo, shift = 0): Promise<string> {
     const label = el.label || el.name || el.placeholder || 'date';
     const range = isDateRange(el);
     const birth = /birth|dob|born/i.test(`${el.name} ${el.label ?? ''}`);
     const now = new Date();
     const day = (offset: number) => new Date(birth ? 1990 : now.getFullYear(), birth ? 4 : now.getMonth(), 15 + offset);
     this.set({ doing: `Setting a test date in “${label}”` });
-    const text = range ? `${formatDate(day(0), el)} – ${formatDate(day(5), el)}` : formatDate(day(0), el);
+    const text = range ? `${formatDate(day(shift), el)} – ${formatDate(day(shift + 5), el)}` : formatDate(day(shift), el);
     await this.browser.send({ kind: 'type', id: el.id, text, clear: true, highlight: this.o.config.settings.highlightActions }).catch(() => undefined);
     await this.browser.send({ kind: 'key', key: 'Tab', id: el.id }).catch(() => undefined);
     await sleep(250, this.abort.signal);
@@ -1047,7 +1255,7 @@ export class CrawlRun {
     // Only picked in its calendar: opened, and a day (two for a range) clicked.
     await this.browser.send({ kind: 'click', id: el.id, highlight: this.o.config.settings.highlightActions }).catch(() => undefined);
     await sleep(400, this.abort.signal);
-    for (const d of range ? ['15', '20'] : ['15']) {
+    for (const d of (range ? [shift, shift + 5] : [shift]).map((o) => String(day(o).getDate()))) {
       const cal = await this.read().catch(() => null);
       const cell = cal?.elements.find((e) => (e.role === 'button' || e.role === 'gridcell' || e.role === 'clickable') && !e.disabled && (e.name.trim() === d || new RegExp(`(^|\\D)${d}(\\D|$)`).test(e.name) && /\d{4}|january|february|march|april|may|june|july|august|september|october|november|december/i.test(e.name)));
       if (!cell) break;
@@ -1066,15 +1274,26 @@ export class CrawlRun {
    */
   private async tryClicks(snap: PageSnapshot, capture: PageCapture, pageUrl: string) {
     const labels = new Set<string>();
+    // A table's rows by the controls they have: one row of each kind is tried — the first row, and on a test site also
+    // a row with other buttons (an inactive record's “Activate”, a row with “Add NHI”).
+    const rowKinds = new Map<number, string>();
+    for (const e of snap.elements) {
+      const r = rowOf(e);
+      if (r && CLICKABLE.has(e.role)) rowKinds.set(r, `${rowKinds.get(r) ?? ''}|${rowKindOf(labelOf(e), e.context ?? '')}`);
+    }
+    const firstOfKind = new Map<string, number>();
+    for (const [r, kind] of [...rowKinds].sort((a, b) => a[0] - b[0])) if (!firstOfKind.has(kind)) firstOfKind.set(kind, r);
     const candidates = snap.elements
       .filter((e) => {
         if (!CLICKABLE.has(e.role) || e.disabled) return false;
         if (e.role === 'link' && e.href && e.href !== '#' && !e.href.startsWith('#')) return false; // visited as a page
         const row = rowOf(e);
-        if (row > 1) return false; // one row of a table shows what every row does
+        // One row of a table shows what every row of its kind does.
+        if (row > 1 && !(this.full && firstOfKind.get(rowKinds.get(row) ?? '') === row)) return false;
         const label = labelOf(e);
-        if (!label || label.length > 70 || labels.has(label.toLowerCase())) return false;
-        labels.add(label.toLowerCase());
+        const key = `${label.toLowerCase()}${row > 1 ? `|row kind ${rowKinds.get(row)}` : ''}`;
+        if (!label || label.length > 70 || labels.has(key)) return false;
+        labels.add(key);
         return true;
       })
       // A table's first row (its icons) first, then the rest of the page in order.
@@ -1084,7 +1303,11 @@ export class CrawlRun {
     for (const l of labels) this.labelPages.set(l, (this.labelPages.get(l) ?? 0) + 1);
     let clicks = 0;
     for (const el of candidates) {
-      if (clicks >= this.s.clicksPerPage || this.stopping || this.timeUp()) break;
+      if (clicks >= this.lim.clicks || this.stopping || this.timeUp()) {
+        if (clicks >= this.lim.clicks) for (const rest of candidates.slice(candidates.indexOf(el))) this.leftAlone(`over the ${this.lim.clicks} clicks of one page (Crawler settings → Clicks per page)`, labelOf(rest));
+        break;
+      }
+      this.cov.seen++;
       await this.gate();
       const label = labelOf(el);
       // A run of the same control told apart only by a time, date or number (a calendar's “Book 12:00 in …”, “Book
@@ -1094,6 +1317,7 @@ export class CrawlRun {
         const first = this.clickedKinds.get(`${capture.template}|${kind}`);
         if (first) {
           capture.clicks.push(`“${label}”: like “${first}” (one of a series — not tried again)`);
+          this.cov.known++;
           continue;
         }
         this.clickedKinds.set(`${capture.template}|${kind}`, label);
@@ -1106,6 +1330,7 @@ export class CrawlRun {
         (rowOf(el) ? undefined : this.clickedNames.get(shared) ?? (this.siteWide(label) ? this.anyOutcome.get(label.toLowerCase()) : undefined)) ?? this.clickedNames.get(key);
       if (known) {
         capture.clicks.push(`“${label}”: ${known} (seen on another page)`);
+        this.cov.known++;
         continue;
       }
       // Another tab of the same page (“?tab=insight” after “?tab=overview”): its header's buttons (Edit tags, Edit
@@ -1114,11 +1339,20 @@ export class CrawlRun {
       const onSibling = this.siblingClicks.get(sibling);
       if (onSibling && onSibling.template !== capture.template) {
         capture.clicks.push(`“${label}”: ${onSibling.outcome} (the same on the other tabs of this page)`);
+        this.cov.known++;
         continue;
       }
-      const why = dangerOf(el, this.s.askWords);
+      const why = this.dangerHere(el, capture.title);
+      // On a test site, or what it never does: left, and said — nobody is asked.
+      if (why && (this.full || fullAccessDanger(el, this.s.protectedNames ?? [], capture.title))) {
+        capture.clicks.push(`“${label}”: ${why} — not clicked`);
+        this.clickedNames.set(key, `${why} — not clicked`);
+        this.leftAlone(why, label);
+        continue;
+      }
       if (why) {
         if (this.skipAll.has(why)) {
+          this.leftAlone(`${why} (you said skip these)`, label);
           capture.clicks.push(`“${label}”: ${why} — not clicked (you said skip these)`);
           continue;
         }
@@ -1127,14 +1361,17 @@ export class CrawlRun {
         if (answer === 'skip-all') this.skipAll.add(why);
         if (answer !== 'allow') {
           capture.clicks.push(`“${label}”: ${why} — not clicked (needs the user's OK)`);
+          this.leftAlone(`${why} — needs your OK${this.s.unattended ? ' (running on its own)' : ''}`, label);
           this.clickedNames.set(key, `${why} — not clicked`);
           if (!rowOf(el)) this.clickedNames.set(shared, `${why} — not clicked`);
           continue;
         }
       }
       clicks++;
+      this.cov.clicked++;
       const outcome = await this.clickAndSee(el, capture, pageUrl).catch((err) => `could not click it (${err instanceof Error ? err.message : String(err)})`);
       capture.clicks.push(`“${label}”: ${outcome}`);
+      this.notePageButton(capture, el, outcome);
       if (!this.siblingClicks.has(sibling)) this.siblingClicks.set(sibling, { template: capture.template, outcome });
       if (!rowOf(el) && sharedOutcome(outcome)) this.clickedNames.set(shared, outcome);
       if (!rowOf(el)) this.anyOutcome.set(label.toLowerCase(), outcome);
@@ -1203,7 +1440,9 @@ export class CrawlRun {
         // once; here only noted, and closed.
         // By its title and first fields only: filling a form adds fields to it (ACC chosen → its ACC fields), and
         // the same form opened again then looked like another one — and was filled again, a minute each time.
-        const formKey = `${top.title}|${(top.form ?? []).slice(0, 4).map((l) => l.split(' — ')[0]).join(',')}`;
+        // Its fields' names without a framework's made-up ids (Mantine's “mantine-ul5hxrzr8”, new each time it opens): with
+        // them, each member's “Edit practice member” looked like another form and was filled again — row after row.
+        const formKey = `${top.title}|${(top.form ?? []).map((l) => l.split(' — ')[0].replace(/^-\s*/, '').trim()).filter((l) => !madeUpId(l)).slice(0, 4).join(',')}`;
         if (top.title && top.form?.length && this.filledPopups.has(formKey)) {
           await this.closePopup(top, pageUrl);
           return `opens the pop-up “${top.title}” (the same form as before — its fields are described there)`;
@@ -1225,14 +1464,27 @@ export class CrawlRun {
           ? (e: ElementInfo) => !!e.inDialog && (!top.title || e.inDialog === top.title)
           : (e: ElementInfo) => !!e.inBlockingPopup || (!!top.title && !!e.context?.includes(top.title)) || (!isListFilter(e) && !rowOf(e) && (!this.pageIds.has(e.id) || (!top.title && !behind.has(controlLine(e)))));
         // On a test site (the user turned this on): saved empty first — what it says then is what it requires.
-        if (this.s.trySaving && inside && depth === 0 && (await this.tryEmptySave(top, inside, capture))) {
+        const saving = this.s.trySaving || this.full;
+        if (saving && inside && depth === 0 && (await this.tryEmptySave(top, inside, capture))) {
           return `opens the pop-up “${top.title || 'untitled'}”; it saves even when empty`;
         }
         if (inside) await this.fillForms(inside, capture, ownField, undefined, top.title || UNTITLED);
-        // The pop-up's own tabs (Profile · Tags · Notes…): each opened and read too — only the one showing was, and
-        // the “New practice member” drawer's Tags tab never reached the knowledge.
-        if (inside) await this.popupTabs(top, inside, ownField, capture);
-        const saved = this.s.trySaving && inside && depth === 0 ? await this.trySave(top, inside, capture) : null;
+        // Opened again — and filled again — to try its next button, when one closed it (a save, a “Search NHI” that
+        // opened another drawer and took this one away).
+        const reopen: Reopen = (fill = false) => this.reopenFrom(el, pageUrl, top, ownField, capture, fill);
+        this.exploring.add(top.title);
+        // The pop-up's own tabs (Profile · Tags · Insurance…): each opened and read, its fields filled and its buttons
+        // tried; then the buttons of the tab it opened on. “Search NHI” (a drawer of its own) and the Insurance tab's
+        // “Save & Add More” were never clicked.
+        if (inside) await this.popupTabs(top, inside, ownField, capture, pageUrl, reopen, depth);
+        if (inside) await this.popupButtons(top, inside, ownField, capture, pageUrl, reopen, depth);
+        this.exploring.delete(top.title);
+        if (this.full) {
+          await this.closeLeftOpen(pageUrl);
+          return `opens the pop-up “${top.title || 'untitled'}”${top.form?.length ? ` with fields: ${top.form.slice(0, 10).join('; ')}` : ''} — what each of its buttons does is written with it`;
+        }
+        const fresh = saving && inside && depth === 0 ? await this.ensureOpen(top, reopen) : null;
+        const saved = fresh ? await this.trySave(fresh.top, fresh.inside, capture) : null;
         if (saved) capture.dialogs.push(saved);
         if (saved?.includes('it closed')) return `opens the pop-up “${top.title || 'untitled'}”; saving it with test values worked`;
         await this.closePopup(top, pageUrl);
@@ -1240,7 +1492,7 @@ export class CrawlRun {
       }
       if (res.menu?.length) {
         const items = res.menu.map((m) => m.name).filter(Boolean);
-        if (depth === 0) await this.tryMenu(el, res.menu, capture, pageUrl);
+        if (depth < this.lim.depth) await this.tryMenu(el, res.menu, capture, pageUrl);
         await this.browser.send({ kind: 'key', key: 'Escape' }).catch(() => undefined);
         return `opens a menu: ${items.slice(0, 15).map((i) => `“${i}”`).join(', ')}`;
       }
@@ -1248,7 +1500,7 @@ export class CrawlRun {
       // sidebar folding, nor the next week or page of the same list — and a screen seen before is not new.
       const label = labelOf(el);
       const after = await this.read().catch(() => null);
-      if (after && !isSameScreen(label, this.s.sameScreenWords) && differs(after, capture)) {
+      if (after && (!isSameScreen(label, this.s.sameScreenWords) || (this.full && /(more|expand|show|view all|see all|details)/i.test(label))) && differs(after, capture)) {
         const sig = screenSignature(after);
         if (this.screens.has(sig)) return `shows the “${after.headings[0] ?? label}” screen`;
         this.screens.add(sig);
@@ -1260,6 +1512,7 @@ export class CrawlRun {
         }
         return `shows a new screen: ${after.headings.slice(0, 4).join(', ') || 'the content changes'}`;
       }
+      if (after && /(sidebar|side bar|collapse|expand|fold|unfold|panel|navigation|nav|hamburger)/i.test(label)) return `folds or unfolds that part of the page (the same page${differs(after, capture) ? '; what shows changes' : ''})`;
       if (after && isSameScreen(label, this.s.sameScreenWords)) return `changes what the list or calendar shows (${after.headings.slice(0, 2).join(', ') || 'same page'})`;
       const added = settled.effect?.added ?? [];
       return added.length ? `shows: ${added.slice(0, 4).join(' | ')}` : 'no visible change';
@@ -1272,10 +1525,10 @@ export class CrawlRun {
    * A pop-up's other tabs: each clicked, what it shows read (its fields, buttons and text), and its fields filled with
    * test values as the first tab's were — never saved. A tab whose name asks first (delete, send…) is left alone.
    */
-  private async popupTabs(top: DialogInfo, inside: PageSnapshot, ownField: (e: ElementInfo) => boolean, capture: PageCapture) {
+  private async popupTabs(top: DialogInfo, inside: PageSnapshot, ownField: (e: ElementInfo) => boolean, capture: PageCapture, pageUrl: string, reopen: Reopen, depth: number) {
     const title = top.title || 'Pop-up';
     const allTabs = inside.elements.filter((e) => e.role === 'tab' && ownField(e) && e.name.trim());
-    const tabs = allTabs.filter((e) => !e.selected && !e.disabled).slice(0, 6);
+    const tabs = allTabs.filter((e) => !e.selected && !e.disabled).slice(0, this.lim.tabs);
     // Each tab's text without what every tab shows (the pop-up's header, its row of tab names): only its own.
     const run = allTabs.map((t) => t.name.trim()).join(' ');
     const ownText = (text: string) => {
@@ -1285,9 +1538,17 @@ export class CrawlRun {
     };
     for (const tab of tabs) {
       if (this.stopping) return;
-      const why = dangerOf(tab, this.s.askWords);
+      this.cov.seen++;
+      const why = this.dangerHere(tab, `${top.title} ${top.text ?? ''}`, top.title);
       if (why) {
         capture.clicks.push(`“${title}” › tab “${tab.name}”: ${why} — not clicked`);
+        this.leftAlone(why, `${title} › tab ${tab.name}`);
+        continue;
+      }
+      this.cov.clicked++;
+      // Back on this pop-up first (a button of the tab before may have closed it, or opened another over it).
+      if (!(await this.ensureOpen(top, reopen))) {
+        this.leftAlone('the pop-up could not be opened again', `${title} › tab ${tab.name}`);
         continue;
       }
       await this.gate();
@@ -1305,15 +1566,446 @@ export class CrawlRun {
       const own = (shown?.elements ?? []).filter(ownField);
       const controls = own
         .filter((e) => e.role !== 'tab' && e.name.trim())
-        .slice(0, 25)
+        .slice(0, 80)
         .map((e) => `${e.role} “${e.name.trim()}”`);
       // The tab's own panel, read whole: the pop-up's text comes clipped, mostly its header.
       const panel = await this.tabPanelText().catch(() => '');
       capture.dialogs.push(
-        `“${title}” › “${tab.name.trim()}” tab: ${(panel || ownText(now.text || '')).slice(0, 500) || '(nothing but the pop-up’s own buttons)'}${now.form?.length ? `\n  fields: ${now.form.slice(0, 15).join('; ')}` : ''}${controls.length ? `\n  controls: ${controls.join(', ')}` : ''}`,
+        `“${title}” › “${tab.name.trim()}” tab: ${(panel || ownText(now.text || '')).slice(0, 2500) || '(nothing but the pop-up’s own buttons)'}${now.form?.length ? `\n  fields: ${now.form.slice(0, 15).join('; ')}` : ''}${controls.length ? `\n  controls: ${controls.join(', ')}` : ''}`,
       );
       if (shown) await this.fillForms(shown, capture, ownField, undefined, top.title || UNTITLED);
+      // The tab's own buttons too (the Insurance tab's “Save & Add More”).
+      const onTab = shown ? await this.read().catch(() => shown) : null;
+      if (onTab) await this.popupButtons(top, onTab, ownField, capture, pageUrl, reopen, depth, tab.name.trim());
     }
+  }
+
+  /** A pop-up's buttons and links (not its fields, tabs or close button) — what popupButtons tries. */
+  private popupControls(top: DialogInfo, snap: PageSnapshot, ownField: (e: ElementInfo) => boolean): ElementInfo[] {
+    return snap.elements.filter(
+      (e) =>
+        ownField(e) &&
+        CLICKABLE.has(e.role) &&
+        e.role !== 'tab' &&
+        !e.disabled &&
+        !!labelOf(e).trim() &&
+        e.id !== top.close?.id &&
+        !CLOSE_BUTTON.test(labelOf(e).trim()) &&
+        !isDropdown(e) &&
+        !e.picks &&
+        !isDateField(e) &&
+        !isTimeField(e),
+    );
+  }
+
+  /**
+   * Every button of a pop-up (or of one of its tabs), each tried and what it did written down: one that opens another
+   * pop-up (“Search NHI”) is explored the same way, deeper; one that closes it (a save, “Save & Add More”) is pressed
+   * with the test values in it, and the pop-up opened again for the next. Saves go last. On a test site nothing is held
+   * back but a sign-out and the user's own account; elsewhere what deletes, saves or sends is only written down.
+   */
+  private async popupButtons(top: DialogInfo, inside: PageSnapshot, ownField: (e: ElementInfo) => boolean, capture: PageCapture, pageUrl: string, reopen: Reopen, depth: number, tab?: string) {
+    const title = top.title || UNTITLED;
+    const form = formName(top.title, capture.title || pathOf(capture.url));
+    const tried = this.popupTried.get(title) ?? new Set<string>();
+    this.popupTried.set(title, tried);
+    const where = `${top.title} ${(top.fullText ?? top.text ?? '').slice(0, 3000)}`;
+    const own = this.popupControls(top, inside, ownField);
+    const order = [...own.filter((e) => !isSaveButton(e)), ...own.filter(isSaveButton)];
+    const series = itemSeries(order.map(labelOf));
+    const firstOf = new Map<string, string>();
+    for (const b of order) {
+      if (this.stopping || this.abort.signal.aborted) return;
+      const label = labelOf(b);
+      if (tried.has(label.toLowerCase())) continue;
+      tried.add(label.toLowerCase());
+      const name = `${label}${tab ? ` (${tab} tab)` : ''}`;
+      this.cov.seen++;
+      // One of a list's items: the first of its kind is tried — the others do the same to their own item.
+      const kind = series.get(label);
+      if (kind) {
+        const first = firstOf.get(kind);
+        if (first) {
+          this.cov.known++;
+          capture.clicks.push(`“${title}” › “${name}”: like “${first}” (the same for each item — not tried again)`);
+          continue;
+        }
+        firstOf.set(kind, label);
+      }
+      // A link in the pop-up: a page of its own, visited as one.
+      if (b.role === 'link' && b.href && !b.href.startsWith('#')) {
+        const url = normalizeUrl(b.href, pageUrl);
+        if (url && sameSite(url, this.state.host)) this.enqueue({ url, from: { url: pageUrl, title: capture.title, via: `“${title}” › “${label}”` } });
+        this.notePopupButton(form, name, `links to ${url ? pathOf(url) : b.href}`);
+        this.cov.clicked++;
+        continue;
+      }
+      const why = this.dangerHere(b, where, top.title) ?? (isSaveButton(b) && !this.full && !this.s.trySaving ? 'saves the form (Try saving is off)' : null);
+      if (why) {
+        this.notePopupButton(form, name, `${why} — not clicked`);
+        this.leftAlone(why, `${form} › ${name}`);
+        capture.clicks.push(`“${title}” › “${name}”: ${why} — not clicked`);
+        continue;
+      }
+      // A save on a site other than a test one: pressed once, at the end (clickAndSee's trySave).
+      if (isSaveButton(b) && !this.full) {
+        tried.delete(label.toLowerCase());
+        this.cov.seen--;
+        continue;
+      }
+      await this.gate();
+      let cur = await this.ensureOpen(top, reopen, tab, isSaveButton(b));
+      const find = (c: typeof cur) => c?.inside.elements.find((e) => ownField(e) && labelOf(e) === label && e.role === b.role) ?? null;
+      let now = find(cur);
+      // One that shows only once the form is filled (“Search NHI” after an NHI, “Unselect “SMS”” after SMS): filled again.
+      if (!now && cur) {
+        const again = await reopen(true);
+        if (again) {
+          if (tab) await this.clickTab(tab);
+          cur = { top: again.top, inside: (await this.read().catch(() => again.inside)) ?? again.inside };
+          now = find(cur);
+        }
+      }
+      if (!cur || !now) {
+        this.leftAlone(cur ? 'not there when the pop-up was opened again' : 'the pop-up could not be opened again', `${form} › ${name}`);
+        continue;
+      }
+      this.cov.clicked++;
+      const outcome = isSaveButton(now) ? await this.saveWith(cur.top, cur.inside, capture, now, reopen, pageUrl) : await this.clickInPopup(now, cur.top, capture, pageUrl, reopen, depth, tab);
+      this.notePopupButton(form, name, outcome);
+      capture.clicks.push(`“${title}” › “${name}”: ${outcome}`);
+    }
+  }
+
+  /** A pop-up form pressed through its own save button (Save, “Save & Add More”…) with its test values, and what followed. */
+  private async saveWith(top: DialogInfo, inside: PageSnapshot, capture: PageCapture, button: ElementInfo, reopen?: Reopen, pageUrl?: string): Promise<string> {
+    const story = await this.trySave(top, inside, capture, button);
+    if (!story) return 'not pressed';
+    capture.dialogs.push(story);
+    let outcome = story.replace(/^Saving “[^”]*”[^:]*: /, '');
+    // Refused for what the page has chosen, not the form (“Alex Owner isn't a clinical provider” — the page's
+    // Provider): another choice made there, and the form opened, filled and saved again.
+    if (reopen && pageUrl && !/saved/.test(outcome.split('. ').pop() ?? '')) {
+      const more = await this.saveWithOtherPageChoice(top, capture, button, story, reopen, pageUrl);
+      if (more) outcome += `. ${more}`;
+    }
+    // What it shows after (“Save & Add More”: the same form again, empty).
+    const { dialogs } = await this.browser.send({ kind: 'dialogs', waitMs: 300 }).catch(() => ({ dialogs: [] as DialogInfo[] }));
+    const again = dialogs.find((d) => d.title === top.title);
+    if (/saved/.test(outcome) && again) outcome += ` — then “${top.title}” shows again${(again.form ?? []).every((l) => !/: “/.test(l)) ? ', empty, for the next one' : ''}`;
+    return outcome;
+  }
+
+  /**
+   * A save refused for a value the page itself has chosen (its Provider, its Location) — named in the refusal: up to
+   * three other choices made in that page field, the form opened, filled and saved again after each. What it said.
+   */
+  private async saveWithOtherPageChoice(top: DialogInfo, capture: PageCapture, button: ElementInfo, story: string, reopen: Reopen, pageUrl: string): Promise<string | null> {
+    // The page's fields can't be read while the pop-up covers them: closed first (opened again below).
+    const said = story.toLowerCase();
+    if (!/\b(isn'?t|is not|not a|not an|cannot|can'?t|only)\b/.test(said)) return null;
+    await this.closeLeftOpen(pageUrl);
+    const snap = await this.read().catch(() => null);
+    // What a dropdown shows: its value, or — drawn as a button — its text.
+    const showing = (e: ElementInfo) => (e.value?.trim() || (e.role === 'button' ? e.name.trim() : '')).split(/\s+[—–-]\s+|\s·\s/)[0].trim();
+    const field = snap?.elements.find((e) => {
+      if (popupHas(top, e) || e.disabled || !(isDropdown(e) || e.tag === 'select' || e.picks)) return false;
+      const shown = showing(e);
+      return shown.length >= 3 && !PLACEHOLDER_CHOICE.test(shown) && said.includes(shown.toLowerCase());
+    });
+    if (!field) return null;
+    const refused = showing(field);
+    const name = labelOf(field) || field.label || 'a field of the page';
+    const options = (await this.optionsOf(field).catch(() => [] as string[])).filter((o) => !PLACEHOLDER_CHOICE.test(o.trim()) && o.trim() !== refused && !mentionsProtected(o, this.s.protectedNames ?? []));
+    // One of each kind (“— Director”, “— Mentor”, “— Intern”): the refusal is about what kind it is, not who.
+    const kindOf = (o: string) => o.split(/\s+[—–-]\s+|\s·\s/).slice(1).join(' ').trim().toLowerCase();
+    const kinds = new Map<string, string>();
+    for (const o of options) if (!kinds.has(kindOf(o)) && kindOf(o) !== kindOf(field.value?.trim() || field.name)) kinds.set(kindOf(o), o);
+    const tries: string[] = [];
+    for (const option of [...kinds.values()].slice(0, 6)) {
+      const id = (await this.idFor(field)) ?? field.id;
+      const chose = await this.browser.send({ kind: 'select', id, option, highlight: this.o.config.settings.highlightActions }).catch(() => null);
+      if (!chose?.selected) continue;
+      await this.browser.send({ kind: 'settle', quietMs: 400, timeoutMs: 4000 }).catch(() => null);
+      const open = await reopen(true);
+      if (!open) {
+        tries.push(`with “${chose.selected}” chosen the form did not open again`);
+        break;
+      }
+      const btn = open.inside.elements.find((e) => popupHas(open.top, e) && e.role === button.role && labelOf(e) === labelOf(button)) ?? button;
+      // Saved once already (refused): this is another try, with another choice on the page.
+      this.savedForms.delete(`${open.top.title}|save|${btn.name.trim().toLowerCase()}`);
+      const again = await this.trySave(open.top, open.inside, capture, btn);
+      const end = (again ?? '').replace(/^Saving “[^”]*”[^:]*: /, '');
+      tries.push(`with “${chose.selected}” chosen in the page's “${name}”: ${end}`);
+      if (/it closed — saved|saved — the server took it/.test(end)) break;
+      await this.closeLeftOpen(pageUrl);
+    }
+    if (!tries.length) return `it was refused for “${refused}”, chosen in the page's “${name}” — no other choice there could be made`;
+    const line = `It was refused for “${refused}”, chosen in the page's “${name}” (not in the form): ${tries.join('; ')}`;
+    capture.dialogs.push(`Saving “${top.title}”: ${line}`);
+    return line;
+  }
+
+  /** One button of a pop-up clicked, and what it did: another pop-up (explored), a page, a menu, what it shows. */
+  private async clickInPopup(b: ElementInfo, top: DialogInfo, capture: PageCapture, pageUrl: string, reopen: Reopen, depth: number, tab?: string): Promise<string> {
+    const label = labelOf(b);
+    this.set({ doing: `Clicking “${label}” in “${top.title || 'the pop-up'}”` });
+    const before = await this.browser.currentTab();
+    const watcher = await this.browser.watchNewTabs();
+    try {
+      let res: Partial<ClickResult> = {};
+      try {
+        res = await this.browser.send({ kind: 'click', id: b.id, highlight: this.o.config.settings.highlightActions });
+      } catch (err) {
+        if (!(err instanceof PageError && err.code === 'navigating')) return `could not click it (${err instanceof Error ? err.message : String(err)})`;
+      }
+      const settled = await this.browser.settleAfterAction(before.url ?? pageUrl, this.abort.signal);
+      this.noteApi(capture, settled.api ?? [], `clicking “${label}” in “${top.title || 'a pop-up'}”`);
+      const opened = watcher.opened();
+      if (opened) return await this.newTab(opened, b.name);
+      if (settled.navigated) {
+        const url = normalizeUrl(settled.url) ?? settled.url;
+        const outcome = sameSite(url, this.state.host) ? `opens the page ${pathOf(url)}` : `goes to another site (${hostOf(url)})`;
+        if (sameSite(url, this.state.host) && !isLoginUrl(url)) this.enqueue({ url, from: { url: pageUrl, title: capture.title, via: `“${top.title}” › “${label}”` } });
+        await this.browser.navigate(pageUrl, this.abort.signal);
+        await this.waitForContent();
+        return outcome;
+      }
+      const { dialogs } = await this.browser.send({ kind: 'dialogs', waitMs: 400 }).catch(() => ({ dialogs: [] as DialogInfo[] }));
+      const still = dialogs.find((d) => d.title === top.title);
+      const front = dialogs.find((d) => d.onTop) ?? dialogs[dialogs.length - 1];
+      const shown = (settled.effect?.added ?? []).map((t) => t.trim()).filter((t) => t && t.length < 300).slice(0, 8);
+      // Back to a pop-up being explored already (“Keep editing” on “Discard unsaved changes?”): not a new one.
+      if (front && front.title !== top.title && this.exploring.has(front.title)) return `closes this and goes back to “${front.title}”`;
+      // Another pop-up over it (or in its place): “Search NHI”'s own drawer.
+      if (front && front.title !== top.title && (!!front.title || !still)) return await this.nestedPopup(front, b, top, capture, pageUrl, reopen, depth, tab);
+      if (!still && top.title) return `closes the pop-up${shown.length ? ` — then shows: ${shown.join(' | ')}` : ''}`;
+      if (res.menu?.length) {
+        const items = res.menu.map((m) => m.name).filter(Boolean);
+        // Closed by its own button again (Escape would close the pop-up too).
+        await this.browser.send({ kind: 'click', id: b.id, highlight: false }).catch(() => undefined);
+        return `opens a menu: ${items.slice(0, 30).map((i) => `“${i}”`).join(', ')}`;
+      }
+      const said = shown.length ? `shows: ${shown.join(' | ')}` : 'no visible change';
+      // A search that found nothing with the test value (“No matching NHI record”): searched again with a real one.
+      if (still && NOTHING_FOUND.test(`${shown.join(' ')} ${still.fullText ?? still.text ?? ''}`)) {
+        const real = await this.searchWithReal(b, still, capture);
+        if (real) return `${said} — ${real}`;
+      }
+      return said;
+    } finally {
+      watcher.stop();
+    }
+  }
+
+  /**
+   * A pop-up's search that found nothing with the test value, searched again with a value the site shows (an NHI like
+   * its field's example “ABC1235”, seen on a page): what it finds, and what choosing the first result does — or that no
+   * value like it was seen.
+   */
+  private async searchWithReal(button: ElementInfo, top: DialogInfo, capture: PageCapture): Promise<string | null> {
+    const snap = await this.read().catch(() => null);
+    if (!snap) return null;
+    const texts = [capture.text, ...this.state.captures.map((c) => c.text), ...this.state.captures.flatMap((c) => c.clicks)];
+    const fields = snap.elements.filter((e) => popupHas(top, e) && (e.role === 'textbox' || e.role === 'searchbox') && !e.disabled);
+    const typedIn: string[] = [];
+    for (const e of fields) {
+      const value = valueLike(`${e.placeholder ?? ''} ${e.label ?? ''}`, texts);
+      if (!value) continue;
+      await this.browser.send({ kind: 'type', id: e.id, text: value, clear: true, highlight: this.o.config.settings.highlightActions }).catch(() => undefined);
+      typedIn.push(`“${labelOf(e)}” = “${value}”`);
+    }
+    if (!typedIn.length) return 'no value like its field’s example was seen on the site, so a search that finds something was not tried';
+    const before = new Set(snap.elements.filter((e) => popupHas(top, e)).map((e) => `${e.role}|${labelOf(e)}`));
+    const again = (await this.read().catch(() => snap)) ?? snap;
+    const btn = again.elements.find((e) => labelOf(e) === labelOf(button) && e.role === button.role);
+    if (!btn) return null;
+    await this.browser.send({ kind: 'click', id: btn.id, highlight: this.o.config.settings.highlightActions }).catch(() => undefined);
+    const settled = await this.browser.settleAfterAction(capture.url, this.abort.signal);
+    this.noteApi(capture, settled.api ?? [], `searching with a real value in “${top.title || 'a pop-up'}”`);
+    const found = (settled.effect?.added ?? []).map((t) => t.trim()).filter((t) => t && t.length < 300).slice(0, 8);
+    let story = `with ${typedIn.join(', ')} (a value seen on the site) it shows: ${found.join(' | ') || 'no visible change'}`;
+    // A result to choose (“Use this NHI”, a row of results): the first one chosen, and what that did.
+    const after = await this.read().catch(() => null);
+    const choice = after?.elements.find(
+      (e) =>
+        popupHas(top, e) &&
+        CLICKABLE.has(e.role) &&
+        e.role !== 'tab' &&
+        !e.disabled &&
+        !before.has(`${e.role}|${labelOf(e)}`) &&
+        !CLOSE_BUTTON.test(labelOf(e).trim()) &&
+        !this.dangerHere(e, top.title),
+    );
+    if (choice) {
+      await this.browser.send({ kind: 'click', id: choice.id, highlight: this.o.config.settings.highlightActions }).catch(() => undefined);
+      const picked = await this.browser.settleAfterAction(capture.url, this.abort.signal);
+      const { dialogs } = await this.browser.send({ kind: 'dialogs', waitMs: 400 }).catch(() => ({ dialogs: [] as DialogInfo[] }));
+      const open = dialogs.some((d) => d.title === top.title);
+      const then = (picked.effect?.added ?? []).map((t) => t.trim()).filter((t) => t && t.length < 300).slice(0, 6);
+      const where = open ? 'keeps it open' : `closes it and goes back${dialogs.length ? ` to “${dialogs[dialogs.length - 1].title}”` : ''}`;
+      story += `; choosing “${labelOf(choice)}” ${where}${then.length ? ` — then shows: ${then.join(' | ')}` : ''}`;
+    }
+    capture.dialogs.push(`In “${top.title || 'a pop-up'}”, “${labelOf(button)}” ${story}`);
+    return story;
+  }
+
+  /** A pop-up a pop-up's button opened: read, filled and its tabs and buttons tried as its opener's were; then closed. */
+  private async nestedPopup(front: DialogInfo, opener: ElementInfo, parent: DialogInfo, capture: PageCapture, pageUrl: string, reopenParent: Reopen, depth: number, tab?: string): Promise<string> {
+    const said = `opens the pop-up “${front.title || 'untitled'}”${front.form?.length ? ` with fields: ${front.form.slice(0, 12).join('; ')}` : ''}`;
+    capture.dialogs.push(`In “${parent.title || 'a pop-up'}”, “${labelOf(opener)}” ${said}: ${(front.fullText ?? front.text ?? '').replace(/\s+/g, ' ').slice(0, 1500)}`);
+    if (depth + 1 >= this.lim.depth) {
+      await this.closeOne(front);
+      this.leftAlone(`a pop-up ${depth + 2} levels deep (not explored further)`, front.title || 'untitled');
+      return said;
+    }
+    this.exploring.add(front.title);
+    const scrolled = await this.scrollThrough(true);
+    if (scrolled.lines.length) capture.dialogs.push(`“${front.title || 'Pop-up'}” — all of it, scrolled: ${scrolled.lines.join(' | ').slice(0, 4000)}`);
+    const inside = await this.read().catch(() => null);
+    const ownField = (e: ElementInfo) => (e.inDialog ? e.inDialog === front.title : popupHas(front, e) && !popupHas(parent, e));
+    const reopen: Reopen = async (fill = false) => {
+      // Filled as it was when the button opened it: “Discard unsaved changes?” shows only over a filled form.
+      const p = await reopenParent(true);
+      if (!p) return null;
+      if (tab) await this.clickTab(tab);
+      const snap = await this.read().catch(() => null);
+      const btn = snap?.elements.find((e) => labelOf(e) === labelOf(opener) && e.role === opener.role);
+      if (!btn) return null;
+      await this.browser.send({ kind: 'click', id: btn.id, highlight: false }).catch(() => undefined);
+      await this.browser.send({ kind: 'settle', quietMs: 400, timeoutMs: 4000 }).catch(() => null);
+      const { dialogs } = await this.browser.send({ kind: 'dialogs', waitMs: 500 }).catch(() => ({ dialogs: [] as DialogInfo[] }));
+      const d = dialogs.find((x) => x.title === front.title);
+      const ins = d ? await this.read().catch(() => null) : null;
+      if (!d || !ins) return null;
+      if (!fill) return { top: d, inside: ins };
+      await this.fillForms(ins, capture, ownField, undefined, front.title || UNTITLED);
+      return { top: d, inside: (await this.read().catch(() => ins)) ?? ins };
+    };
+    if (inside) {
+      await this.fillForms(inside, capture, ownField, undefined, front.title || UNTITLED);
+      await this.popupTabs(front, inside, ownField, capture, pageUrl, reopen, depth + 1);
+      const now = await this.read().catch(() => inside);
+      await this.popupButtons(front, now ?? inside, ownField, capture, pageUrl, reopen, depth + 1);
+    }
+    this.exploring.delete(front.title);
+    const { dialogs } = await this.browser.send({ kind: 'dialogs', waitMs: 200 }).catch(() => ({ dialogs: [] as DialogInfo[] }));
+    const still = dialogs.find((d) => d.title === front.title);
+    if (still) await this.closeOne(still);
+    return `${said} — what each of its buttons does is written with it`;
+  }
+
+  /** Only this pop-up closed (its close button, else Escape) — not the one under it. */
+  private async closeOne(d: DialogInfo) {
+    if (d.close) await this.browser.send({ kind: 'click', id: d.close.id, highlight: false }).catch(() => undefined);
+    else await this.browser.send({ kind: 'key', key: 'Escape' }).catch(() => undefined);
+    await sleep(400, this.abort.signal);
+  }
+
+  /** A pop-up's tab clicked by its name. */
+  private async clickTab(name: string) {
+    const snap = await this.read().catch(() => null);
+    const t = snap?.elements.find((e) => e.role === 'tab' && e.name.trim() === name);
+    if (!t || t.selected) return;
+    await this.browser.send({ kind: 'click', id: t.id, highlight: false }).catch(() => undefined);
+    await sleep(500, this.abort.signal);
+  }
+
+  /** The pop-up still open in front (on the tab given), or opened again; null when it can't be. */
+  private async ensureOpen(top: DialogInfo, reopen: Reopen, tab?: string, fill = false): Promise<{ top: DialogInfo; inside: PageSnapshot } | null> {
+    const { dialogs } = await this.browser.send({ kind: 'dialogs', waitMs: 150 }).catch(() => ({ dialogs: [] as DialogInfo[] }));
+    const front = dialogs.find((d) => d.onTop) ?? dialogs[dialogs.length - 1];
+    let d = front && (front.title === top.title || (!top.title && dialogs.length === 1)) ? front : null;
+    // Something else over it (a pop-up a button opened and left): closed first.
+    if (!d && front && dialogs.some((x) => x.title === top.title)) {
+      await this.closeOne(front);
+      const again = await this.browser.send({ kind: 'dialogs', waitMs: 200 }).catch(() => ({ dialogs: [] as DialogInfo[] }));
+      const f2 = again.dialogs.find((x) => x.onTop) ?? again.dialogs[again.dialogs.length - 1];
+      if (f2?.title === top.title) d = f2;
+    }
+    if (!d) {
+      const r = await reopen(fill);
+      if (!r) return null;
+      d = r.top;
+      // A save on another tab: that tab's fields filled again too.
+      if (tab && fill) {
+        await this.clickTab(tab);
+        const onTab = await this.read().catch(() => null);
+        if (onTab) await this.fillForms(onTab, { ...this.scratch() }, (e) => popupHas(r.top, e), undefined, r.top.title || UNTITLED);
+      }
+    }
+    if (tab) await this.clickTab(tab);
+    const inside = await this.read().catch(() => null);
+    return inside ? { top: d, inside } : null;
+  }
+
+  /** The pop-up a page's control opens, opened again — and filled again — to try its next button. */
+  private async reopenFrom(trigger: ElementInfo, pageUrl: string, top: DialogInfo, ownField: (e: ElementInfo) => boolean, capture: PageCapture, fill = false): Promise<{ top: DialogInfo; inside: PageSnapshot } | null> {
+    this.set({ doing: `Opening “${top.title || 'the pop-up'}” again to try its next button` });
+    await this.closeLeftOpen(pageUrl);
+    let id = await this.idFor(trigger);
+    if (id === null) {
+      await this.browser.navigate(pageUrl, this.abort.signal);
+      await this.waitForContent();
+      id = await this.idFor(trigger);
+    }
+    if (id === null) return null;
+    const open = async (at: number) => {
+      await this.browser.send({ kind: 'click', id: at, highlight: false }).catch(() => undefined);
+      await this.browser.send({ kind: 'settle', quietMs: 400, timeoutMs: 4000 }).catch(() => null);
+      const { dialogs } = await this.browser.send({ kind: 'dialogs', waitMs: 600 }).catch(() => ({ dialogs: [] as DialogInfo[] }));
+      return dialogs.find((x) => x.title === top.title) ?? (top.title ? undefined : dialogs.find((x) => x.onTop));
+    };
+    let d = await open(id);
+    if (!d) {
+      // Something on the page was left changed (a pop-up half closed, a menu): loaded afresh, and once more.
+      await this.browser.navigate(pageUrl, this.abort.signal);
+      await this.waitForContent();
+      const again = await this.idFor(trigger);
+      if (again !== null) d = await open(again);
+    }
+    const inside = d ? await this.read().catch(() => null) : null;
+    if (!d || !inside) return null;
+    if (!fill) return { top: d, inside };
+    await this.fillForms(inside, capture, ownField, undefined, top.title || UNTITLED);
+    return { top: d, inside: (await this.read().catch(() => inside)) ?? inside };
+  }
+
+  /**
+   * What a page's button did, for the page's rule: every one, the smallest too (“Collapse sidebar”). The header's and
+   * side menu's — on (nearly) every page — under the site's frame, once.
+   */
+  private notePageButton(capture: PageCapture, el: ElementInfo, outcome: string) {
+    const label = labelOf(el);
+    const frame = this.siteWide(label);
+    const form = frame ? 'Every page (header and side menu)' : `${formName('', capture.title || pathOf(capture.url))} page`;
+    const name = rowOf(el) ? `${label} (in a row of the list)` : label;
+    this.notePopupButton(form, name, outcome);
+  }
+
+  /** A capture whose notes are thrown away: a form filled again only to be saved (what it holds was noted the first time). */
+  private scratch(): PageCapture {
+    return { url: '', title: '', template: '', headings: [], text: '', controls: [], fields: [], clicks: [], dialogs: [] };
+  }
+
+  /** What a pop-up's button did, for the pop-up's rule. */
+  private notePopupButton(form: string, button: string, outcome: string) {
+    const lines = this.popupButtonLines.get(form) ?? new Map<string, string>();
+    // A save's whole story (what it refused, each fix, the end) — cut at 400 the end was lost.
+    lines.set(button, outcome.replace(/\s+/g, ' ').slice(0, 1500));
+    this.popupButtonLines.set(form, lines);
+  }
+
+  /** A form field holding a real person's e-mail or phone (not one the crawl typed): the form is not sent. */
+  private realContact(top: DialogInfo, inside: PageSnapshot): string | null {
+    for (const e of inside.elements) {
+      if (!popupHas(top, e) || !e.value?.trim()) continue;
+      const words = `${e.type ?? ''} ${e.name} ${e.label ?? ''}`;
+      if (!/e-?mail|phone|mobile|\btel\b|sms|recipient|\bto\b/i.test(words)) continue;
+      if (!isTestContact(e.value, this.s) && !this.typed.has(e.value.trim())) return e.value.trim();
+    }
+    return null;
   }
 
   /** A field's format, under its form: the pop-up's own name (“New practice member”), or the page's. */
@@ -1321,6 +2013,8 @@ export class CrawlRun {
     const form = formName(popup && popup !== UNTITLED ? popup : '', capture.title || pathOf(capture.url));
     const lines = this.formats.get(form) ?? new Map<string, string>();
     const name = label.replace(/\s*\*\s*$/, '').trim();
+    // A field known only by a made-up id (“mantine-ul5hxrzr8”) says nothing to the agent.
+    if (madeUpId(name)) return;
     lines.set(name.toLowerCase(), `- "${name}"${required ? ' (required)' : ''}: ${says}`);
     this.formats.set(form, lines);
   }
@@ -1334,7 +2028,7 @@ export class CrawlRun {
         const shown = Array.from(document.querySelectorAll('dialog[open],[role=dialog],[role=alertdialog],[aria-modal=true],.modal.show,.modal.in,.ui-dialog')).filter((d) => d.getClientRects().length);
         const dialog = shown[shown.length - 1];
         const panel = Array.from((dialog ?? document).querySelectorAll('[role=tabpanel]')).find((p) => p.getClientRects().length && !(p as HTMLElement).hidden);
-        return panel ? ((panel as HTMLElement).innerText ?? '').replace(/\s+/g, ' ').trim().slice(0, 800) : '';
+        return panel ? ((panel as HTMLElement).innerText ?? '').replace(/\s+/g, ' ').trim().slice(0, 3000) : '';
       },
     });
     return (r?.result as string) ?? '';
@@ -1342,16 +2036,19 @@ export class CrawlRun {
 
   /** A menu's items that are not links: each one tried (links are visited as pages anyway). */
   private async tryMenu(trigger: ElementInfo, items: ElementInfo[], capture: PageCapture, pageUrl: string) {
-    for (const item of items.slice(0, 10)) {
+    for (const item of items.slice(0, this.lim.menu)) {
       if (this.stopping || !item.name?.trim()) continue;
       if (item.href && !item.href.startsWith('#')) continue;
       const key = `${trigger.name} › ${item.name}`.toLowerCase();
       if (this.clickedNames.has(key)) continue;
-      const why = dangerOf(item, this.s.askWords);
+      this.cov.seen++;
+      const why = this.dangerHere(item, capture.title);
       if (why) {
         capture.clicks.push(`“${trigger.name} › ${item.name}”: ${why} — not clicked`);
+        this.leftAlone(why, `${trigger.name} › ${item.name}`);
         continue;
       }
+      this.cov.clicked++;
       await this.gate();
       const shown = await this.browser.send({ kind: 'menuPath', path: [trigger.name, item.name], highlight: this.o.config.settings.highlightActions }).catch(() => null);
       const reached = shown?.item;
@@ -1410,6 +2107,8 @@ export class CrawlRun {
    * on its own.
    */
   private async mayTrySaving(top: DialogInfo, buttonName: string, capture: PageCapture): Promise<boolean> {
+    // A test site: the user said save everything (trySave checks the user's own account and real addresses).
+    if (this.full) return true;
     if (!top.title || EDIT_FORM.test(top.title) || REAL_EFFECT_FORM.test(`${top.title} ${top.text ?? ''}`.slice(0, 300)) || this.s.unattended) return false;
     const known = this.saveAnswers.get(top.title);
     if (known !== undefined) return known;
@@ -1465,20 +2164,30 @@ export class CrawlRun {
    * colour given as a colour code) and saves again, up to three times — the form is learned through to a save, not
    * given up at its first error. Test sites only (the user turned this on); each form is asked about once.
    */
-  private async trySave(top: DialogInfo, inside: PageSnapshot, capture: PageCapture): Promise<string | null> {
-    // Only a form that makes something new: one that edits a record already there (its title says so, or it opened
-    // filled in with the record's values) is never saved with test values — that would overwrite real data.
-    if (!top.title || EDIT_FORM.test(top.title)) return null;
-    // Nor one whose save reaches the world: a booking, a payment or invoice, a message, e-mail, SMS or invitation sent.
-    if (REAL_EFFECT_FORM.test(`${top.title} ${top.text ?? ''}`.slice(0, 300))) return null;
-    const filled = (top.form ?? []).filter((l) => /— [^:]+: “/.test(l) && !/can’t be changed/.test(l)).length;
-    if (filled >= 3) return null;
+  private async trySave(top: DialogInfo, inside: PageSnapshot, capture: PageCapture, chosen?: ElementInfo): Promise<string | null> {
+    if (!top.title) return null;
+    // Never anything of the user's own account, on any site.
+    if (mentionsProtected(`${top.title} ${(top.fullText ?? top.text ?? '').slice(0, 3000)}`, this.s.protectedNames ?? [])) return `Saving “${top.title}”: not saved — it is about your own user`;
+    const sends = REAL_EFFECT_FORM.test(`${top.title} ${top.text ?? ''}`.slice(0, 300)) || (!!chosen && SENDS.test(chosen.name));
+    if (this.full) {
+      // A test site: edit forms and bookings are saved too; a send only to the test e-mail and phone.
+      const real = sends ? this.realContact(top, inside) : null;
+      if (real) return `Saving “${top.title}”: not sent — it holds a real person's address (${real}); only the test e-mail and phone are sent to`;
+    } else {
+      // Only a form that makes something new: one that edits a record already there (its title says so, or it opened
+      // filled in with the record's values) is never saved with test values — that would overwrite real data.
+      if (EDIT_FORM.test(top.title)) return null;
+      // Nor one whose save reaches the world: a booking, a payment or invoice, a message, e-mail, SMS or invitation sent.
+      if (sends) return null;
+      const filled = (top.form ?? []).filter((l) => /— [^:]+: “/.test(l) && !/can’t be changed/.test(l)).length;
+      if (filled >= 3) return null;
+    }
     // Its own button: one the pop-up holds (by its title), never a button of the page behind it.
     const inPopup = (e: ElementInfo) => popupHas(top, e);
     const saveButton = (snap: PageSnapshot | null) => saveButtonIn(top, snap ?? inside);
-    let button = saveButton(inside);
+    let button = chosen ?? saveButton(inside);
     if (!button) return null;
-    const key = `${top.title}|save`;
+    const key = `${top.title}|save${chosen ? `|${chosen.name.trim().toLowerCase()}` : ''}`;
     if (this.savedForms.has(key)) return null;
     this.savedForms.add(key);
     if (!(await this.mayTrySaving(top, button.name, capture))) return null;
@@ -1503,13 +2212,21 @@ export class CrawlRun {
         story.push(attempt === 1 ? 'it closed — saved (test record added)' : `try ${attempt}: it closed — saved (test record added)`);
         break;
       }
+      // The server took it and the form stays open (“Save & Add More”: saved, and empty again for the next).
+      const wrote = calls.filter((c) => c.ok && /^(POST|PUT|PATCH)$/i.test(c.method));
+      if (wrote.length && !refusals.length) {
+        story.push(`${attempt === 1 ? '' : `try ${attempt}: `}saved — the server took it (${wrote.map((c) => `${c.method} ${c.url}`).join(', ')}) and the form stays open`);
+        break;
+      }
       // Why it was refused: the fields' own errors, the form's message, a notification.
       const found = await this.browser.send({ kind: 'formErrors', scope: top.title }).catch(() => ({ fields: [], messages: [] as string[] }));
       const errs = { fields: found.fields, messages: found.messages.filter((m) => ERROR_WORDS.test(m) || !!exampleIn(m)) };
       const said = [...lines(still)].filter((l) => !had.has(l) && l.length < 200).slice(0, 12);
       had = lines(still);
       const snap = await this.read().catch(() => null);
-      const fields = (snap?.elements ?? []).filter((e) => inPopup(e) && !e.disabled);
+      // What can be filled in — not a button (a date picker's icon named after the form is no field).
+      // A dropdown drawn as a button (“Select wing”, “Morning or afternoon”) is a field.
+      const fields = (snap?.elements ?? []).filter((e) => inPopup(e) && !e.disabled && (!NOT_A_FIELD.has(e.role) || !!e.picks));
       const byId = new Map(fields.map((e) => [e.id, e]));
       // The fields to fix: those showing an error, those it marked wrong, required ones left empty, and those a
       // message names (“NHI already exists”).
@@ -1523,8 +2240,45 @@ export class CrawlRun {
         else if (e.required && !e.value?.trim() && !e.checked) fix.set(e.id, named || 'required, left empty');
         else if (named) fix.set(e.id, named);
       }
+      // The field it names is on another tab of the form (“That NHI is already on file…” with the save pressed on
+      // “Tags”, the NHI on the first tab): the tabs looked through until it shows.
+      if (!fix.size) {
+        const said2 = [...errs.messages, ...said, ...appeared].filter((m) => ERROR_WORDS.test(m));
+        const tabs = said2.length ? (snap?.elements ?? []).filter((e) => inPopup(e) && e.role === 'tab' && !e.selected) : [];
+        for (const t of tabs.slice(0, 8)) {
+          await this.browser.send({ kind: 'click', id: t.id, highlight: false }).catch(() => undefined);
+          await sleep(450, this.abort.signal);
+          const onTab = await this.read().catch(() => null);
+          for (const e of (onTab?.elements ?? []).filter((x) => inPopup(x) && !x.disabled && (!NOT_A_FIELD.has(x.role) || !!x.picks))) {
+            const name = (labelOf(e) || e.label || '').replace(/\s*\*$/, '').trim();
+            const named = said2.find((m) => mentions(m, name));
+            if (e.invalid || named) {
+              fix.set(e.id, named || '(marked wrong)');
+              byId.set(e.id, e);
+            }
+          }
+          if (fix.size) {
+            story.push(`the field it named is on the “${t.name}” tab`);
+            break;
+          }
+        }
+      }
       const reasons = [...errs.fields.map((f) => `“${f.label || 'a field'}”: ${f.error}`), ...errs.messages, ...said.filter((l) => ERROR_WORDS.test(l)), ...appeared.filter((l) => ERROR_WORDS.test(l)), ...refusals.map((r) => `the server: ${r}`)];
       story.push(`${attempt === 1 ? 'it stayed open' : `try ${attempt}: still open`}${reasons.length ? ` — it said: ${[...new Set(reasons)].slice(0, 10).join(' | ')}` : ' — no reason shown'}`);
+      // “Select at least one appointment day”: one of the group's toggles pressed in (a day), not the fields that
+      // only share its words (“Override the whole day”, “Appointment type”).
+      const oneOf = attempt < 5 ? [...errs.messages, ...said, ...appeared].find((m) => AT_LEAST_ONE.test(m)) : undefined;
+      if (oneOf) {
+        const words = oneOf.toLowerCase().split(/[^\p{L}]+/u).filter((w) => w.length >= 3 && !ASK_WORDS.has(w)).map((w) => w.replace(/s$/, ''));
+        const off = (snap?.elements ?? []).filter((e) => inPopup(e) && !e.disabled && (e.pressed === false || (e.role === 'checkbox' && e.checked === false)));
+        const pick = off.find((e) => words.some((w) => `${e.context ?? ''}`.toLowerCase().includes(w))) ?? off.find((e) => e.pressed === false);
+        if (pick) {
+          await this.browser.send({ kind: 'click', id: pick.id, highlight: this.o.config.settings.highlightActions }).catch(() => undefined);
+          await sleep(300, this.abort.signal);
+          story.push(`pressed “${labelOf(pick)}” (it asked: ${oneOf})`);
+          continue;
+        }
+      }
       if (!fix.size || attempt === 5) break;
       // Each field fixed the way its error asks.
       const done: string[] = [];
@@ -1545,7 +2299,8 @@ export class CrawlRun {
       }
       story.push(`fixed ${done.length ? done.join('; ') : 'nothing it could change'}`);
       if (!done.length) break;
-      button = saveButton(await this.read().catch(() => null)) ?? button;
+      const again = await this.read().catch(() => null);
+      button = (chosen && again?.elements.find((e) => inPopup(e) && e.role === 'button' && e.name.trim() === chosen.name.trim())) || saveButton(again) || button;
     }
     return `Saving “${top.title}” with test values (“${button.name}”): ${story.join('. ')}.`;
   }
@@ -1554,7 +2309,10 @@ export class CrawlRun {
   private async fixField(e: ElementInfo, error: string, attempt: number, hints: string[] = []): Promise<string> {
     const words = `${labelOf(e)} ${e.label ?? ''} ${e.name} ${e.placeholder ?? ''}`;
     this.set({ doing: `Fixing “${labelOf(e) || e.label || e.role}”: ${error.slice(0, 80)}` });
-    if (isDateField(e)) return this.fillDate(e);
+    // A date refused (“A holiday already exists on that date”): another day each try, not the same one again.
+    if (isDateField(e)) return this.fillDate(e, attempt * 3);
+    // A time (“Appointment window is required” on a session added after the form was filled): a time, never text.
+    if (isTimeField(e) && !e.picks && e.tag !== 'select' && !e.options?.length) return this.fillTime(e);
     if (isDropdown(e) || e.tag === 'select' || e.role === 'combobox') {
       const options = (e.options?.length ? e.options : await this.optionsOf(e).catch(() => [])).filter((o) => !PLACEHOLDER_CHOICE.test(o.trim()));
       const pick = options.filter((o) => o.trim() !== (e.value ?? '').trim())[attempt - 1] ?? options[0];
@@ -1582,6 +2340,7 @@ export class CrawlRun {
     else if (/number|digit|numeric|integer|amount|\d/i.test(error)) value = String(10 + attempt);
     else value = current ? uniqueLike(current) : dummyFor({ ...e, value: '' }, this.s) ?? this.s.text;
     if (current) await this.browser.send({ kind: 'clear', id: e.id, highlight: false }).catch(() => undefined);
+    this.typed.add(value.trim());
     await this.browser.send({ kind: 'type', id: e.id, text: value, clear: true, highlight: this.o.config.settings.highlightActions }).catch(() => undefined);
     return value;
   }
@@ -1712,11 +2471,11 @@ export class CrawlRun {
       });
     }
     // The controls' names, not the crawl's own keys for them (“/patients|reset”, “*invite user” reached the knowledge).
-    const asked = controlNames([...this.clickedNames.entries()].filter(([, v]) => v.endsWith('not clicked')).map(([k]) => k));
+    const asked = controlNames([...[...this.clickedNames.entries()].filter(([, v]) => v.endsWith('not clicked')).map(([k]) => k), ...this.changesData]);
     const old = this.o.existing?.entries.find((e) => e.kind === 'rule' && e.title === 'Controls that change data');
     const all = mergedControls(old?.content, asked);
     if (all) {
-      entries.push({ kind: 'rule', title: 'Controls that change data', content: `These controls delete, save, send or sign out — ask the user before clicking them: ${all.slice(0, 40).map((a) => `“${a}”`).join(', ')}.` });
+      entries.push({ kind: 'rule', title: 'Controls that change data', content: `These controls delete, save, send or sign out — ask the user before clicking them: ${all.slice(0, 120).map((a) => `“${a}”`).join(', ')}.` });
     }
     // Each form's field formats, from what the fields themselves show — written here, not left to the model, which
     // dropped OctansCare's “Location (latitude,longitude)” from a page entry it shortened.
@@ -1729,7 +2488,28 @@ export class CrawlRun {
     for (const [content, forms] of byContent) {
       entries.push({ kind: 'rule', title: `${forms.join(' / ')} — field formats`, content: `What these fields take (from the form's own examples and messages):\n${content}` });
     }
+    // What each pop-up's buttons did, as the crawl saw them — written here, not left to the model (“Search NHI”
+    // and “Save & Add More” never reached the knowledge).
+    for (const [form, lines] of this.popupButtonLines) {
+      if (!lines.size) continue;
+      entries.push({
+        kind: 'rule',
+        title: `${form} — what its buttons do`,
+        content: `What each button of “${form}” did when the crawl tried it:\n${[...lines].map(([b, o]) => `- “${b}”: ${o}`).join('\n')}`,
+      });
+    }
     if (entries.length) this.addWritten(entries, [], this.state.startUrl);
+    this.reportCoverage();
+  }
+
+  /** What was seen, clicked and left (and why): in the log and shown with the review — nothing left without saying. */
+  private reportCoverage() {
+    const left = [...this.cov.left].map(([why, names]) => ({ why, names: [...names] })).sort((a, b) => b.names.length - a.names.length);
+    const coverage: CrawlCoverage = { seen: this.cov.seen, clicked: this.cov.clicked, known: this.cov.known, left };
+    const notClicked = left.reduce((n, l) => n + l.names.length, 0);
+    this.set({ coverage });
+    this.log(`Coverage: ${coverage.seen} controls seen, ${coverage.clicked} clicked${notClicked ? `, ${notClicked} left: ${left.map((l) => `${l.why} (${l.names.length})`).join('; ')}` : ' — nothing left'}.`, notClicked ? 'warn' : 'ok');
+    if (this.queue.length) this.log(`${this.queue.length} page${this.queue.length === 1 ? '' : 's'} found but not visited (a limit or Stop): ${this.queue.slice(0, 8).map((q) => pathOf(q.url)).join(', ')}${this.queue.length > 8 ? '…' : ''}`, 'warn');
   }
 
   /** One model call, retried; when the model can't be reached the user chooses: try again, or go on without it. */

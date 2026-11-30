@@ -10,6 +10,8 @@ export interface ElementInfo {
   value?: string;
   placeholder?: string;
   checked?: boolean;
+  /** A toggle button (aria-pressed): pressed in or not. */
+  pressed?: boolean;
   selected?: boolean;
   expanded?: boolean;
   /** Opens a sub-menu that is hidden now (hover or click it to see the items). */

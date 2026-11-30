@@ -8,7 +8,8 @@ import { deleteSavedCrawl, loadSavedCrawl, type SavedCrawl } from '@/agent/crawl
 import { KNOWLEDGE_KINDS } from '@/agent/planner/siteKnowledge';
 import { crawlerSettings } from '@/shared/constants/defaults';
 import type { CrawlerSettings, KnowledgeKind } from '@/shared/types/config';
-import { useAppSelector } from '@/store';
+import { useAppDispatch, useAppSelector } from '@/store';
+import { configActions } from '@/store/configSlice';
 import type { ActiveTab } from '../../hooks/useActiveTab';
 import { baseOfHost, type LearnMode, type useCrawler } from '../../hooks/useCrawler';
 import { openConfiguration } from '../../utils/navigation';
@@ -93,6 +94,20 @@ function StartForm({ tab, crawler, disabled, autoStart, onUpload }: { tab: Activ
   const [limit, setLimit] = useState(defaults.pageLimit);
   const [minutes, setMinutes] = useState(defaults.timeLimit);
   const [onItsOwn, setOnItsOwn] = useState(defaults.unattended);
+  const dispatch = useAppDispatch();
+  // A test site the user lets it learn everything on (kept in the crawler settings, per site).
+  const siteHost = (() => {
+    try {
+      return new URL(/^[a-z]+:\/\//i.test(url.trim()) ? url.trim() : url.trim() ? `https://${url.trim()}` : (tab.url ?? '')).host;
+    } catch {
+      return '';
+    }
+  })();
+  const fullSites = defaults.fullAccessSites ?? [];
+  const everything = !!siteHost && fullSites.some((h) => h.trim().toLowerCase() === siteHost.toLowerCase());
+  const setEverything = (on: boolean) =>
+    dispatch(configActions.updateSettings({ crawler: { ...(config.settings.crawler ?? {}), ...defaults, fullAccessSites: on ? [...fullSites, siteHost] : fullSites.filter((h) => h.trim().toLowerCase() !== siteHost.toLowerCase()) } }));
+  const setProtected = (names: string[]) => dispatch(configActions.updateSettings({ crawler: { ...(config.settings.crawler ?? {}), ...defaults, protectedNames: names } }));
   const [providerId, setProviderId] = useState<string>(defaults.providerId ?? '');
   const [model, setModel] = useState(defaults.model);
   const [asking, setAsking] = useState(false);
@@ -239,15 +254,48 @@ function StartForm({ tab, crawler, disabled, autoStart, onUpload }: { tab: Activ
           </span>
         </label>
       </div>
+      {siteHost && (
+        <label className="crawl-switch crawl-everything" htmlFor="crawl-everything">
+          <Switch id="crawl-everything" size="small" checked={everything} onChange={setEverything} />
+          <span>
+            <strong>Learn everything (test site)</strong>
+            <span className="crawl-switch-hint">Every button, pop-up and form on {siteHost} — saves, deletes and sends too.</span>
+          </span>
+        </label>
+      )}
+      {everything && (
+        <div>
+          <label className="crawl-label" htmlFor="crawl-protected">
+            Never change (your own user)
+          </label>
+          <Select
+            id="crawl-protected"
+            mode="tags"
+            value={defaults.protectedNames ?? []}
+            onChange={setProtected}
+            placeholder="Your name as the site shows it"
+            tokenSeparators={[',']}
+            style={{ width: '100%' }}
+            open={false}
+            suffixIcon={null}
+          />
+        </div>
+      )}
       <ul className="crawl-rules">
-        {onItsOwn ? (
+        {everything ? (
+          <li>
+            Test site: clicks every button — in pop-ups and the pop-ups they open too — saves every form (edit forms too), and tries deletes. Sends only to {defaults.email} and the test phone. Never signs out, and never changes {(defaults.protectedNames ?? []).length ? (defaults.protectedNames ?? []).join(', ') : 'your own user (add your name above)'}.
+          </li>
+        ) : onItsOwn ? (
           <li>Clicks everything except what deletes, saves, sends, pays, submits or signs out — those are skipped without asking. Only a sign-in waits for you.</li>
         ) : (
           <li>Clicks everything — but asks you first before anything that deletes, saves, sends, pays, submits or signs out.</li>
         )}
         <li>
           Fills forms with test values (e-mail <strong>{defaults.email}</strong>) and reads every dropdown’s choices.{' '}
-          {defaults.trySaving
+          {everything
+            ? 'Then saves them, fixing what a form refuses, and tries every other button of the form too.'
+            : defaults.trySaving
             ? onItsOwn
               ? 'Saving forms is skipped while it runs on its own.'
               : 'Presses a new form’s save button — empty first, then with test values — to learn what it requires and what the server refuses; it asks you once per form (test sites only).'
@@ -557,6 +605,35 @@ function ReadPart({ title, lines }: { title: string; lines: string[] }) {
 
 const KIND_ORDER: KnowledgeKind[] = ['navigation', 'page', 'workflow', 'rule'];
 
+/** What the crawl saw, clicked and left — and why each was left — so nothing is left without saying. */
+function Coverage({ coverage }: { coverage: NonNullable<CrawlState['coverage']> }) {
+  const [open, setOpen] = useState(false);
+  const left = coverage.left.reduce((n, l) => n + l.names.length, 0);
+  return (
+    <div className={`crawl-note crawl-coverage ${left ? 'warn' : ''}`}>
+      <button type="button" className="crawl-coverage-head" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+        <span>
+          <strong>{coverage.clicked}</strong> controls clicked
+          {coverage.known ? ` · ${coverage.known} the same as one already clicked` : ''}
+          {left ? ` · ${left} left — see why` : ' · nothing left'}
+        </span>
+      </button>
+      {open && (
+        <ul className="crawl-coverage-list">
+          {coverage.left.map((l) => (
+            <li key={l.why}>
+              <strong>{l.why}</strong> ({l.names.length}): {l.names.slice(0, 12).join(', ')}
+              {l.names.length > 12 ? ` … +${l.names.length - 12}` : ''}
+            </li>
+          ))}
+          {!coverage.left.length && <li>Every control it found was clicked.</li>}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function Review({ crawler }: { crawler: Crawler }) {
   const s = crawler.state!;
   const [open, setOpen] = useState<string | null>(null);
@@ -580,6 +657,7 @@ function Review({ crawler }: { crawler: Crawler }) {
         </span>
       </div>
       {s.error && <div className="crawl-note warn">{s.error}</div>}
+      {s.coverage && <Coverage coverage={s.coverage} />}
       <p className="crawl-lede">
         {crawler.savesAsItGoes
           ? 'This is already in the knowledge base — the agent uses it. Untick what should not be there, or click an entry to read or edit it; your changes are saved as you make them.'

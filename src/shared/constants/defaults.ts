@@ -136,6 +136,8 @@ export const DEFAULT_CRAWLER: CrawlerSettings = {
   saveAsItGoes: true,
   askWords: DEFAULT_ASK_WORDS,
   sameScreenWords: DEFAULT_SAME_SCREEN_WORDS,
+  fullAccessSites: [],
+  protectedNames: [],
 };
 
 export const crawlerSettings = (settings: Settings): CrawlerSettings => ({ ...DEFAULT_CRAWLER, ...(settings.crawler ?? {}) });

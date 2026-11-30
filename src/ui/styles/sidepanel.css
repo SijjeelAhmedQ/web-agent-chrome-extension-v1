@@ -1627,3 +1627,36 @@ body {
     transition: none;
   }
 }
+
+/* Learn everything (a test site): its switch sits on its own row, not under a field. */
+.crawl-switch.crawl-everything {
+  padding-top: 4px;
+}
+
+/* What a crawl tried and left. */
+.crawl-coverage {
+  flex-direction: column;
+  gap: 4px;
+}
+
+.crawl-coverage-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.crawl-coverage-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  word-break: break-word;
+}

@@ -45,6 +45,50 @@ export function dangerOf(el: Pick<ElementInfo, 'name' | 'role' | 'type' | 'href'
   return hit ? `may change data (“${hit[1]}”)` : null;
 }
 
+/** A page or pop-up about a person's account. */
+const ACCOUNT = /\b(users?|staff|providers?|profile|account|employees?|practitioners?|team|login)\b/i;
+const PRINTS = /^\s*print\b(?!\s*(settings|templates?|layout|options|history)\b)/i;
+/** Ends the session: never clicked, on any site (the crawl would stop at the sign-in page). */
+const SIGN_OUT = /\b(log\s*-?\s*out|sign\s*-?\s*out|log\s*-?\s*off|end session)\b/i;
+/** Locks the user out of their own account: never clicked, on any site. */
+const LOCKS_OUT = /\b(change|reset|update|set)\s+(your\s+)?password\b|\b(disable|remove|reset)\s+(mfa|2fa|two[- ]factor|authenticator)\b|\b(close|delete|deactivate)\s+(my\s+)?account\b/i;
+/** Deletes, deactivates or takes away a record. */
+export const DESTRUCTIVE = /\b(delete|remove|erase|destroy|trash|purge|wipe|deactivate|disable|archive|revoke|block|ban|suspend|terminate|void|merge|unassign)\b/i;
+/** Sends something out of the site: an e-mail, an SMS, a message, an invitation, a reminder. */
+export const SENDS = /\b(send|resend|invite|e-?mail|sms|text message|message|notify|remind|reminder|forward|reply|share)\b/i;
+
+/** The text names one of the user's protected names (their own account). */
+export const mentionsProtected = (text: string, names: string[] = []) => {
+  const t = text.toLowerCase();
+  return names.some((n) => n.trim().length > 1 && t.includes(n.trim().toLowerCase()));
+};
+
+/**
+ * On a test site where it learns everything: the only controls it leaves alone, and why. A sign-out, a control that
+ * could lock the user out, and anything that deletes or changes a record of the user's own account (by `where`: the
+ * control's row, its pop-up, the page). Null: click it.
+ */
+export function fullAccessDanger(el: Pick<ElementInfo, 'name' | 'href' | 'label' | 'context'>, protectedNames: string[], where = '', title = where): string | null {
+  const name = `${el.name ?? ''} ${el.label ?? ''}`.trim();
+  if (SIGN_OUT.test(name) || (el.href && /(log-?out|sign-?out|log-?off)/i.test(el.href))) return 'signs you out (the crawl would stop)';
+  if (LOCKS_OUT.test(name)) return 'could lock you out of your account';
+  // The browser's own print window: the page waits on it until someone closes it — the crawl stood still 24 minutes.
+  if (PRINTS.test(name)) return 'opens the browser’s print window (the crawl would wait on it)';
+  // The user's own account: its row, or a pop-up or page about a user (“Edit provider”, “Staff · Alex Owner”) that
+  // names them — not a record they only appear on (a report they wrote: “Approved Mr Alex Owner”).
+  const theirs = mentionsProtected(el.context ?? '', protectedNames) || (mentionsProtected(where, protectedNames) && ACCOUNT.test(title));
+  if (theirs && (DESTRUCTIVE.test(name) || /\b(edit|save|update|change)\b/i.test(name))) return 'your own user — never changed';
+  return null;
+}
+
+/** A value the crawl typed itself (its test e-mail or phone, or one it made unique): safe to send to. */
+export function isTestContact(value: string, s: Pick<CrawlerSettings, 'email' | 'phone'>): boolean {
+  const v = value.trim().toLowerCase();
+  if (!v) return true;
+  const digits = (x: string) => x.replace(/\D/g, '');
+  return v === s.email.toLowerCase() || /^test\+[a-z0-9]+@test\.com$/.test(v) || /@(test|example)\.(com|org|net)$/.test(v) || (digits(v).length >= 6 && (digits(v) === digits(s.phone) || digits(v).endsWith(digits(s.phone).slice(-6))));
+}
+
 /** A control that only pages through the same list or calendar, or folds a panel. */
 export function isSameScreen(label: string, words: string[] = DEFAULT_SAME_SCREEN_WORDS): boolean {
   const t = label.trim();
@@ -154,7 +198,7 @@ export function sampleValue(placeholder: string): string | null {
  * “eg: 021 555 0100” — or null. A form's own example passes its check where a generic test value may not.
  */
 export function exampleIn(text: string): string | null {
-  const m = /\b(?:e\.\s?g\.?|eg|for example|example|such as|z\.\s?b\.?|p\.\s?ej\.?|ex\.?)\s*[:,]?\s*([^\s][^;|]*?)\s*(?:[;|)]|\.\s|\.$|$)/i.exec(text);
+  const m = /\b(?:e\.\s?g\.?|eg|for example|example|such as|z\.\s?b\.?|p\.\s?ej\.?|ex\.?)(?![a-z])\s*[:,]?\s*([^\s][^;|]*?)\s*(?:[;|)]|\.\s|\.$|$)/i.exec(text);
   const v = m?.[1]?.replace(/^["“']|["”']$/g, '').trim();
   return v && v.length <= 60 ? v : null;
 }

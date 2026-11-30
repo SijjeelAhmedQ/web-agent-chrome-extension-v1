@@ -66,13 +66,19 @@ function joinContent(base: string, extra: string): string {
  * Adds new proposals to the list so far: the same kind and title is one entry (its text grows with lines it did not
  * have). Marks which ones update an entry of the knowledge base.
  */
+/** A rule the crawl writes itself, one per form or page. */
+const OWN_RULE = /\s[—-]\s(what its buttons do|field formats)\s*$/i;
+
 export function addProposals(list: ProposedEntry[], incoming: Omit<ProposedEntry, 'id' | 'selected' | 'update'>[], existing: KnowledgeEntry[] = []): ProposedEntry[] {
   const out = [...list];
   const have = new Set(existing.map((e) => entryKey(e.kind, e.title)));
   for (const p of incoming) {
     if (!p.title.trim() || !p.content.trim()) continue;
     const key = entryKey(p.kind, p.title);
-    const i = out.findIndex((o) => o.kind === p.kind && sameTopic(o.title, p.title));
+    // The crawl's own per-form rules (“Edit practice member — what its buttons do”) go by their exact title: by words
+    // alone they read as the page's (“Practice members page — what its buttons do”) and were joined into it.
+    const exact = OWN_RULE.test(p.title);
+    const i = out.findIndex((o) => o.kind === p.kind && (exact || OWN_RULE.test(o.title) ? normTitle(o.title) === normTitle(p.title) : sameTopic(o.title, p.title)));
     if (i >= 0) {
       out[i] = { ...out[i], content: joinContent(out[i].content, p.content), trigger: out[i].trigger || p.trigger };
     } else {

@@ -147,7 +147,7 @@ function CrawlerSettingsSection() {
     </SettingRow>
   );
   return (
-    <Section title="Crawler settings" description="How the Knowledge Gather Agent explores. Forms are filled with these test values and never submitted; anything that deletes, saves, sends, pays or signs out always waits for your OK.">
+    <Section title="Crawler settings" description="How the Knowledge Gather Agent explores. Forms are filled with these test values and never submitted; anything that deletes, saves, sends, pays or signs out waits for your OK — except on the test sites you let it learn everything on.">
       {text('email', 'E-mail for e-mail fields')}
       {text('name', 'Name fields')}
       {text('phone', 'Phone fields')}
@@ -177,6 +177,16 @@ function CrawlerSettingsSection() {
       </SettingRow>
       <SettingRow label="Try saving forms (test sites only)" description="Presses a new pop-up form's save button — empty first, then with the test values — to learn which fields it requires, the errors it shows and what the server refuses (e.g. a duplicate NHI). It can add test records, so use it only on a test site. It asks you once per form, and never saves a form that edits a record, books, pays or sends.">
         <Switch checked={c.trySaving} onChange={(v) => set({ trySaving: v })} aria-label="Try saving forms" />
+      </SettingRow>
+      <SettingRow
+        stacked
+        label="Learn everything on these sites (test sites only)"
+        description="On these sites nothing is held back: every button is clicked — in pop-ups and the pop-ups they open too — every form saved (edit forms too), deletes and sends tried (sends only to the test e-mail and phone above). Never a sign-out, nor what could lock you out. Turn it on per site from Learn this site too."
+      >
+        <Select mode="tags" value={c.fullAccessSites ?? []} onChange={(v: string[]) => set({ fullAccessSites: v })} placeholder="e.g. test.example.com" tokenSeparators={[',', ' ']} style={{ width: '100%' }} open={false} suffixIcon={null} aria-label="Sites to learn everything on" />
+      </SettingRow>
+      <SettingRow stacked label="Never change (your own user)" description="Your name as the site shows it: nothing of it is deleted, deactivated or edited, on any site.">
+        <Select mode="tags" value={c.protectedNames ?? []} onChange={(v: string[]) => set({ protectedNames: v })} placeholder="Your name" tokenSeparators={[',']} style={{ width: '100%' }} open={false} suffixIcon={null} aria-label="Names never changed" />
       </SettingRow>
       <SettingRow label="Clicks per page" description="Most buttons, tabs and menus tried on one page.">
         <InputNumber min={0} max={200} value={c.clicksPerPage} onChange={(v) => set({ clicksPerPage: Number(v) ?? 60 })} />
