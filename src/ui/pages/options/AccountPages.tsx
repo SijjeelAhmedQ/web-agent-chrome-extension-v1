@@ -1,8 +1,9 @@
 import { App, Button, Empty, Input, Modal, Popconfirm, Segmented, Select, Table, Tag, Tooltip } from 'antd';
-import { CheckCircle2, CloudOff, KeyRound, LogOut, RefreshCw, ShieldCheck, UserPlus, UserRound } from 'lucide-react';
+import { CheckCircle2, CloudOff, KeyRound, LogOut, Mail, RefreshCw, ShieldCheck, UserPlus, UserRound } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { authMessage, resetPassword, signOutNow } from '@/shared/firebase/app';
+import { mailInvite } from '@/shared/firebase/mail';
 import { addUser, chooseUsername, validUsername, type NewUser, type Role } from '@/shared/firebase/usernames';
 import { fullName, listProfiles, myProfile, sendReset, setDisabled, setRole, type Profile } from '@/shared/firebase/profiles';
 import type { SyncStatus } from '@/shared/firebase/sync';
@@ -114,6 +115,9 @@ export function AccountPage() {
     </>
   );
 }
+
+/** Added by an admin and never signed in: the profile was made with the account, and touched again only on a sign-in. */
+const invited = (u: Profile) => !u.disabled && !!u.createdAt && u.lastSeen - u.createdAt < 10_000;
 
 export function AdminPage() {
   const state = useAccount();
@@ -289,15 +293,40 @@ export function AdminPage() {
                 ),
             },
             { title: 'Joined', dataIndex: 'createdAt', render: (at: number) => (at ? new Date(at).toLocaleDateString() : '—'), sorter: (a, b) => a.createdAt - b.createdAt },
-            { title: 'Last active', dataIndex: 'lastSeen', render: (at: number) => ago(at), sorter: (a, b) => a.lastSeen - b.lastSeen, defaultSortOrder: 'descend' },
+            { title: 'Last active', dataIndex: 'lastSeen', render: (at: number, u) => (invited(u) ? 'Never' : ago(at)), sorter: (a, b) => a.lastSeen - b.lastSeen, defaultSortOrder: 'descend' },
             { title: 'Spent', dataIndex: 'spent', render: (n?: number) => `$${(n ?? 0).toFixed(3)}`, sorter: (a, b) => (a.spent ?? 0) - (b.spent ?? 0) },
-            { title: 'Status', dataIndex: 'disabled', render: (off?: boolean) => (off ? <Tag color="error">Switched off</Tag> : <Tag color="success">Active</Tag>) },
+            {
+              title: 'Status',
+              dataIndex: 'disabled',
+              render: (off: boolean | undefined, u) =>
+                off ? (
+                  <Tag color="error">Switched off</Tag>
+                ) : invited(u) ? (
+                  <Tooltip title="Added, but hasn’t signed in yet — the invite e-mail is waiting for them.">
+                    <Tag color="warning">Invited</Tag>
+                  </Tooltip>
+                ) : (
+                  <Tag color="success">Active</Tag>
+                ),
+            },
             {
               title: '',
               key: 'actions',
               align: 'right',
               render: (_: unknown, u) => (
                 <span className="admin-actions">
+                  {invited(u) && (
+                    <Tooltip title="Send the invite e-mail again">
+                      <Button
+                        size="small"
+                        icon={<Mail size={14} />}
+                        aria-label={`Send ${u.email} the invite again`}
+                        onClick={() =>
+                          void mailInvite(u.email).then((ok) => (ok ? message.success(`Invite sent to ${u.email}`) : message.error('Couldn’t send it.')))
+                        }
+                      />
+                    </Tooltip>
+                  )}
                   <Tooltip title="E-mail them a link to set a new password">
                     <Button
                       size="small"
