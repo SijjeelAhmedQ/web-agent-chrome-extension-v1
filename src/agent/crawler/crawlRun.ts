@@ -1157,7 +1157,12 @@ export class CrawlRun {
           if (pick) {
             await this.gate();
             this.set({ doing: `Choosing “${pick}” in “${label}”` });
-            const choose = (id: number) => this.browser.send({ kind: 'select', id, option: pick, highlight: this.o.config.settings.highlightActions }).then((r) => r.selected || pick);
+            // A select that ignores a script (drawn without ARIA): chosen with real clicks instead.
+            const choose = (id: number) =>
+              this.browser.send({ kind: 'select', id, option: pick, highlight: this.o.config.settings.highlightActions }).then(
+                (r) => r.selected || pick,
+                async (err) => (await this.browser.realSelect(id, pick).catch(() => null)) ?? Promise.reject(err),
+              );
             chosen = await choose(el.id).catch(async (err) => {
               const id = await this.idFor(el).catch(() => null);
               if (id !== null && id !== el.id) return choose(id).catch((e2) => ((failed = e2 instanceof Error ? e2.message : String(e2)), ''));
@@ -2471,7 +2476,7 @@ export class CrawlRun {
         await this.browser.send({ kind: 'click', id: el.id, highlight: hl }).catch(() => undefined);
         done.push(`pressed “${h.control}”`);
       } else if (h.action === 'select' && h.value) {
-        const r = await this.browser.send({ kind: 'select', id: el.id, option: h.value, highlight: hl }).catch(() => null);
+        const r = await this.browser.send({ kind: 'select', id: el.id, option: h.value, highlight: hl }).catch(async () => ({ selected: (await this.browser.realSelect(el.id, h.value!).catch(() => null)) ?? '' }));
         if (r?.selected) done.push(`“${h.control}” → ${r.selected}`);
       } else if (h.action === 'type' && h.value) {
         this.typed.add(h.value.trim());
@@ -2537,7 +2542,7 @@ export class CrawlRun {
           this.typed.add(a.text.trim());
           await this.browser.send({ kind: 'type', id: el!.id, text: a.text, clear: true, highlight: hl });
         } else if (a.kind === 'select') {
-          const r = await this.browser.send({ kind: 'select', id: el!.id, option: a.option, highlight: hl });
+          const r = await this.browser.send({ kind: 'select', id: el!.id, option: a.option, highlight: hl }).catch(async () => ({ selected: (await this.browser.realSelect(el!.id, a.option).catch(() => null)) ?? '' }));
           if (!r?.selected) return `“${a.option}” is not one of its options.`;
         } else if (a.kind === 'key') await this.browser.send({ kind: 'key', key: a.key, ...(el ? { id: el.id } : {}) });
         const settled = await this.browser.send({ kind: 'settle', quietMs: 500, timeoutMs: 5000 }).catch(() => null);
@@ -2670,7 +2675,7 @@ export class CrawlRun {
       const pick = options.filter((o) => o.trim() !== (e.value ?? '').trim())[attempt - 1] ?? options[0];
       if (!pick) return '';
       const r = await this.browser.send({ kind: 'select', id: e.id, option: pick, highlight: this.o.config.settings.highlightActions }).catch(() => null);
-      return r?.selected ?? '';
+      return r?.selected ?? (await this.browser.realSelect(e.id, pick).catch(() => null)) ?? '';
     }
     if (e.role === 'checkbox' || e.role === 'switch' || e.role === 'radio') {
       await this.browser.send({ kind: 'click', id: e.id, highlight: this.o.config.settings.highlightActions }).catch(() => undefined);

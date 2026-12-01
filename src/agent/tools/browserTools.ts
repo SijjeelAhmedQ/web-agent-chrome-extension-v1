@@ -740,7 +740,18 @@ const selectOption: AgentTool<{ id: number; option: string }> = {
   async execute(a, ctx) {
     const quick = !!ctx.fillingForm;
     const form = quick ? null : await formAroundOf(ctx, a.id);
-    const res = await ctx.browser.send({ kind: 'select', id: a.id, option: a.option, highlight: ctx.settings.highlightActions && !quick });
+    let res;
+    try {
+      res = await ctx.browser.send({ kind: 'select', id: a.id, option: a.option, highlight: ctx.settings.highlightActions && !quick });
+    } catch (err) {
+      // A select drawn without ARIA that ignores a script's clicks (OrangeHRM's): opened and chosen with real clicks —
+      // one step still, not “click it, read the page, click the option”.
+      const chosen = await ctx.browser.realSelect(a.id, a.option).catch(() => null);
+      if (!chosen) throw err;
+      if (!form) await ctx.browser.send({ kind: 'settle', quietMs: quick ? 150 : 300, timeoutMs: quick ? 800 : 1500 }).catch(() => null);
+      const also = form ? await otherChanges(ctx, a.id, form) : '';
+      return { output: `Selected ${quote(chosen)} in ${nameOf(ctx, a.id) || 'the dropdown'}.${also}` };
+    }
     const field = res.element.name ? quote(res.element.name) : 'the field';
     // A field that holds several: what it holds — and one asked for that it held already is not taken off.
     const others = (res.chosen ?? []).filter((c) => c !== res.selected);

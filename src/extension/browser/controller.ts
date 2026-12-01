@@ -2,7 +2,7 @@ import { LEAVE_GUARD } from './leaveGuard';
 import { describeCall, NET_WATCH, type NetCall } from './netWatch';
 import { CHANNEL, type ContentError, type ContentRequest, type ContentResponse, type Envelope, type ResponseMap, type ClickEffect } from '../messaging/protocol';
 import { sleep } from '@/shared/utils';
-import type { LayoutReport } from '@/shared/types/page';
+import type { ElementInfo, LayoutReport } from '@/shared/types/page';
 
 /**
  * The agent's handle on the browser. Runs in the side panel (an extension page with full
@@ -399,6 +399,36 @@ export class BrowserController {
       chrome.tabs.onCreated.removeListener(onCreated);
     }
     return opened;
+  }
+
+  /**
+   * A dropdown chosen the way a person does: a real click opens it, a real click on the option chooses it — for a
+   * select drawn without ARIA that ignores a script's clicks (OrangeHRM's). The option's text as chosen, or null when
+   * it isn't in the list or the field doesn't show it after.
+   */
+  async realSelect(id: number, option: string): Promise<string | null> {
+    const want = option.replace(/\s+/g, ' ').trim().toLowerCase();
+    if (!want) return null;
+    const at = await this.send({ kind: 'pointAt', id }).catch(() => null);
+    if (!at) return null;
+    await this.realClick(at.x, at.y, false);
+    await sleep(350);
+    const found = await this.send({ kind: 'find', query: option, limit: 15 }).catch(() => null);
+    const options = (found?.matches ?? []).filter((m) => m.role === 'option');
+    const name = (m: ElementInfo) => m.name.replace(/\s+/g, ' ').trim().toLowerCase();
+    const pick = options.find((m) => name(m) === want) ?? options.find((m) => name(m).startsWith(want)) ?? options.find((m) => name(m).includes(want));
+    if (!pick) {
+      await this.send({ kind: 'key', key: 'Escape' }).catch(() => undefined);
+      return null;
+    }
+    const p = await this.send({ kind: 'pointAt', id: pick.id }).catch(() => null);
+    if (!p) return null;
+    await this.realClick(p.x, p.y, false);
+    await sleep(300);
+    // What the field shows now (it is no text field — its value as the page reads it).
+    const snap = await this.send({ kind: 'snapshot', mode: 'content', maxElements: 800, maxTextChars: 200 }).catch(() => null);
+    const shown = `${snap?.elements.find((e) => e.id === id)?.value ?? ''}`.replace(/\s+/g, ' ').toLowerCase();
+    return shown.includes(name(pick)) ? pick.name.trim() : null;
   }
 
   /**

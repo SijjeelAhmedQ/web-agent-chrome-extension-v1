@@ -30,6 +30,9 @@ function elementLine(e: ElementInfo, place: 'with' | 'same' | 'none', offscreen 
   if (e.placeholder) parts.push(`placeholder=${q(e.placeholder)}`);
   if (e.checked !== undefined) parts.push(e.checked ? '(checked)' : '(unchecked)');
   if (e.selected) parts.push('(selected)');
+  // A dropdown drawn as a plain element (OrangeHRM's div “-- Select --”): said, or the model clicks it — a script's
+  // click doesn't open it, and select_option chooses with real clicks.
+  if (e.picks && e.role !== 'combobox' && !e.options?.length) parts.push('(dropdown: select_option)');
   if (e.hasMenu) parts.push('(hover menu: open_menu)');
   else if (e.expanded !== undefined) parts.push(e.expanded ? '(expanded)' : '(collapsed)');
   if (e.disabled) parts.push('(disabled)');
