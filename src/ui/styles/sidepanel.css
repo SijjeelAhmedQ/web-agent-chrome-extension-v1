@@ -1690,3 +1690,20 @@ body {
   gap: 4px;
   word-break: break-word;
 }
+
+/* Check the workflows (crawl review): each tried workflow and how it went. */
+.workflow-result.is-ok {
+  border-left: 3px solid var(--success);
+}
+
+.workflow-result.is-failed {
+  border-left: 3px solid var(--danger);
+}
+
+.workflow-result.is-ok .crawl-entry-head svg {
+  color: var(--success);
+}
+
+.workflow-result.is-failed .crawl-entry-head svg {
+  color: var(--danger);
+}

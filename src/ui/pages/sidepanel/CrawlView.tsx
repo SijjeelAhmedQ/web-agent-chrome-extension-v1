@@ -14,6 +14,7 @@ import type { ActiveTab } from '../../hooks/useActiveTab';
 import { baseOfHost, type LearnMode, type useCrawler } from '../../hooks/useCrawler';
 import { openConfiguration } from '../../utils/navigation';
 import { MdImport, type UploadedFile } from './MdImport';
+import { WorkflowCheck } from './WorkflowCheck';
 
 type Crawler = ReturnType<typeof useCrawler>;
 
@@ -66,7 +67,7 @@ export function CrawlView({ tab, crawler, chatBusy, autoStart, onBack }: { tab: 
       ) : state.phase === 'review' && crawler.saved ? (
         <Saved crawler={crawler} />
       ) : state.phase === 'review' ? (
-        <Review crawler={crawler} />
+        <Review crawler={crawler} tab={tab} />
       ) : state.phase === 'explored' ? (
         <Explored crawler={crawler} />
       ) : (
@@ -634,7 +635,7 @@ function Coverage({ coverage }: { coverage: NonNullable<CrawlState['coverage']> 
   );
 }
 
-function Review({ crawler }: { crawler: Crawler }) {
+function Review({ crawler, tab }: { crawler: Crawler; tab: ActiveTab }) {
   const s = crawler.state!;
   const [open, setOpen] = useState<string | null>(null);
   const chosen = s.proposals.filter((p) => p.selected).length;
@@ -699,6 +700,7 @@ function Review({ crawler }: { crawler: Crawler }) {
           ))}
         </div>
       ))}
+      <WorkflowCheck tab={tab} proposals={s.proposals} startUrl={s.startUrl} setProposals={crawler.setProposals} />
       {(s.stale ?? []).length > 0 && (
         <div className="crawl-group">
           <div className="crawl-group-title">
