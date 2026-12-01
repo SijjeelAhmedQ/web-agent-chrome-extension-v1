@@ -943,18 +943,19 @@ export class CrawlRun {
    * nothing but its shell at first): waited for — until the page goes quiet and has controls, up to ~10 s.
    */
   private async waitForContent(rowsBefore = 0) {
-    await this.browser.send({ kind: 'settle', quietMs: 500, timeoutMs: 6000 }).catch(() => null);
+    await this.browser.send({ kind: 'settle', quietMs: 400, timeoutMs: 6000 }).catch(() => null);
     // The menus every page shares come first; a list's rows after their data arrives: done when the page's
-    // controls stop changing between two reads.
+    // controls stop changing between two reads — half a second apart (a second each was most of a crawl's time:
+    // every click that leaves the page comes back here).
     let last = '';
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 16; i++) {
       const snap = await this.read().catch(() => null);
       const now = snap ? snap.elements.filter((e) => CLICKABLE.has(e.role)).map((e) => labelOf(e)).join('|') : '';
       // Opened again after it was read: its table's rows are waited for too, as many as it had (or near).
       const rows = snap ? snap.elements.filter((e) => rowOf(e) > 0).length : 0;
       if (snap && now && now === last && rows >= rowsBefore * 0.8) return;
       last = now;
-      await sleep(1000, this.abort.signal);
+      await sleep(500, this.abort.signal);
     }
   }
 
@@ -1027,8 +1028,8 @@ export class CrawlRun {
             for (let y = 0; y < box.scrollHeight && steps < 80; y += step) {
               box.scrollTo({ top: y });
               steps++;
-              // Slow enough to see: the user watches it read the whole page.
-              await wait(600);
+              // Long enough for a lazy list to draw its next rows (and to see it go by).
+              await wait(300);
               grab(box);
             }
             box.scrollTo({ top: box === root ? 0 : start });
@@ -1383,6 +1384,7 @@ export class CrawlRun {
     for (const l of labels) this.labelPages.set(l, (this.labelPages.get(l) ?? 0) + 1);
     // The first page's controls: the site's frame (header, menu) is there too — a list page's “Add” is not.
     if (!this.firstLabels.size) for (const l of labels) this.firstLabels.add(l);
+    const series = itemSeries(candidates.filter((e) => !rowOf(e)).map(labelOf));
     let clicks = 0;
     for (const el of candidates) {
       if (clicks >= this.lim.clicks || this.stopping || this.timeUp()) {
@@ -1394,7 +1396,9 @@ export class CrawlRun {
       const label = labelOf(el);
       // A run of the same control told apart only by a time, date or number (a calendar's “Book 12:00 in …”, “Book
       // 12:15 in …”, a list of days): one of them is tried — the rest do the same.
-      const kind = sameKindOf(label);
+      // Or one of a run of the same control for each item (“View details for Backpack”, “… for Bike Light”, five or
+      // more): the first is tried — six product links each cost a page load and a way back.
+      const kind = sameKindOf(label) ?? (series.get(label) ? `series ${series.get(label)}` : null);
       if (kind) {
         const first = this.clickedKinds.get(`${capture.template}|${kind}`);
         if (first) {
@@ -1535,7 +1539,7 @@ export class CrawlRun {
         return outcome;
       }
       // A pop-up?
-      const { dialogs } = await this.browser.send({ kind: 'dialogs', waitMs: 400 }).catch(() => ({ dialogs: [] as DialogInfo[] }));
+      const { dialogs } = await this.browser.send({ kind: 'dialogs', waitMs: 250 }).catch(() => ({ dialogs: [] as DialogInfo[] }));
       const top = dialogs.find((d) => d.onTop) ?? dialogs[dialogs.length - 1];
       if (top) {
         // The same form, opened by another button (Add NHI, Edit — one “Edit practice member” form): read and filled
