@@ -2,6 +2,7 @@ import { deleteApp, initializeApp } from 'firebase/app';
 import { createUserWithEmailAndPassword, inMemoryPersistence, initializeAuth, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import { doc, getDoc, getFirestore, runTransaction, setDoc, type Firestore } from 'firebase/firestore';
 import { FIREBASE_CONFIG, firebaseApp, firebaseAuth } from './app';
+import { mailInvite } from './mail';
 
 /**
  * Usernames: sign in with one or with the e-mail. `usernames/{name}` holds the account's e-mail — one name at a time can
@@ -90,8 +91,11 @@ export async function addUser({ firstName, lastName, username, email, role }: Ne
     }
     // An admin: so marked by the admin adding them (the rules let only an admin write it).
     if (role === 'admin') await setDoc(doc(getFirestore(firebaseApp()), 'admins', cred.user.uid), { role: 'admin', by: firebaseAuth().currentUser?.uid ?? '', at: Date.now() });
-    await sendEmailVerification(cred.user);
-    await sendPasswordResetEmail(auth, email.trim());
+    // Our own e-mail with both steps (server/); else Firebase's two plain ones.
+    if (!(await mailInvite(email))) {
+      await sendEmailVerification(cred.user);
+      await sendPasswordResetEmail(auth, email.trim());
+    }
     await signOut(auth);
   } finally {
     await deleteApp(app).catch(() => undefined);

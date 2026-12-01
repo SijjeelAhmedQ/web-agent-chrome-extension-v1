@@ -10,6 +10,7 @@ import {
   type Auth,
   type User,
 } from 'firebase/auth';
+import { mailReset, mailVerification } from './mail';
 
 /**
  * The project's web config. Not a secret — every Firebase web app ships it; what keeps the data safe is the security
@@ -48,11 +49,14 @@ export function watchAccount(on: (a: Account | null) => void): () => void {
 
 // Signing up and in (with a username or an e-mail): usernames.ts.
 
-export const resetPassword = (email: string) => sendPasswordResetEmail(firebaseAuth(), email.trim());
+/** “Set your password”: our own e-mail (server/), else Firebase's plain one. */
+export async function resetPassword(email: string): Promise<void> {
+  if (!(await mailReset(email))) await sendPasswordResetEmail(firebaseAuth(), email.trim());
+}
 
 export async function resendVerification(): Promise<void> {
   const u = firebaseAuth().currentUser;
-  if (u) await sendEmailVerification(u);
+  if (u && !(await mailVerification())) await sendEmailVerification(u);
 }
 
 /** The account as Firebase has it now (after the user clicked the link in the verification e-mail). */
