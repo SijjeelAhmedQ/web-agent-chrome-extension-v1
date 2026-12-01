@@ -150,3 +150,33 @@ export function describeCalls(calls: ModelCallRecord[] = [], route?: TaskRoute):
   const total = `Model calls: ${s.calls} · ${s.inputTokens} tokens in (${s.cachedTokens} cached) · ${s.outputTokens} out · ${s.priced ? formatCost(s.cost) : 'cost not reported'}${estimate ? ` (${estimate})` : ''}`;
   return [total, ...describeRoute(route, calls), ...calls.map(describeCall)].join('\n');
 }
+
+/** What a task cost, as its server reported (null when none of its calls was priced). */
+export function taskCost(t: { calls?: ModelCallRecord[] }): number | null {
+  const s = summarizeCalls(t.calls);
+  return s.priced ? s.cost : null;
+}
+
+/**
+ * Cost per finished task — what a task that worked costs on average — and what went on tasks that failed or were
+ * stopped (spent for nothing). Only priced tasks count.
+ */
+export function costPerSuccess(tasks: { status: string; calls?: ModelCallRecord[] }[]): { done: number; doneCost: number; perDone: number; wasted: number; wastedTasks: number } {
+  let done = 0;
+  let doneCost = 0;
+  let wasted = 0;
+  let wastedTasks = 0;
+  for (const t of tasks) {
+    const c = taskCost(t);
+    if (c === null) continue;
+    if (t.status === 'done') {
+      done++;
+      doneCost += c;
+    } else if (t.status === 'failed' || t.status === 'cancelled') {
+      wastedTasks++;
+      wasted += c;
+    }
+  }
+  // Each success carries the failures' cost too: what getting one thing done really costs.
+  return { done, doneCost, perDone: done ? (doneCost + wasted) / done : 0, wasted, wastedTasks };
+}

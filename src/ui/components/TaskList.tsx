@@ -2,6 +2,7 @@ import { AlertCircle, Check, Loader2, Square } from 'lucide-react';
 import { memo } from 'react';
 import type { TaskRecord } from '@/shared/types/history';
 import { formatRelative } from '@/shared/utils';
+import { formatCost, taskCost } from '@/shared/utils/cost';
 
 /** A one-line preview of a Markdown answer: no stars, pipes or table rules. */
 const plain = (md: string) =>
@@ -40,6 +41,12 @@ export function TaskRow({ task: t, selected, onSelect }: { task: TaskRecord; sel
                 {t.agentName}
                 <span aria-hidden> · </span>
                 {formatRelative(t.startedAt)}
+                {taskCost(t) !== null && (
+                  <>
+                    <span aria-hidden> · </span>
+                    <span className="task-cost">{formatCost(taskCost(t)!)}</span>
+                  </>
+                )}
               </span>
               {(t.result || t.error) && <span className={`task-result ${t.status}`}>{t.status === 'done' ? plain(t.result ?? '') : t.error}</span>}
             </span>

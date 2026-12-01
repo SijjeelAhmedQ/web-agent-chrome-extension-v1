@@ -1386,6 +1386,24 @@ textarea.mono-area {
   border-bottom: 1px solid var(--border-subtle);
 }
 
+/* What a finished task costs on average (failures' cost included), above the list. */
+.activity-costs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.activity-costs strong {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
 .activity-list-scroll {
   overflow-y: auto;
   padding: 6px;

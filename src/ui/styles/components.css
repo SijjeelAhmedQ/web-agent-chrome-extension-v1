@@ -1358,3 +1358,7 @@
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
 }
+
+.task-cost {
+  font-variant-numeric: tabular-nums;
+}

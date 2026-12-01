@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import { deleteTask } from '@/shared/storage/historyStore';
 import type { TaskRecord } from '@/shared/types/history';
 import { formatDuration } from '@/shared/utils';
+import { costPerSuccess, formatCost } from '@/shared/utils/cost';
 import { tokenReportCsv } from '@/shared/utils/tokenReport';
 import { useAppSelector } from '@/store';
 import { ActivityCard } from '../../components/Activity';
@@ -38,6 +39,8 @@ export function ActivityPage() {
   }, [tasks, filter, query]);
 
   const selected: TaskRecord | undefined = tasks.find((t) => t.id === selectedId) ?? visible[0];
+  // Cost per finished task, of the tasks shown (a search or filter narrows it to one kind of task).
+  const costs = useMemo(() => costPerSuccess(visible), [visible]);
   const counts = useMemo(() => {
     const c = { running: 0, done: 0, failed: 0, cancelled: 0 };
     for (const t of tasks) c[t.status]++;
@@ -63,6 +66,18 @@ export function ActivityPage() {
       ) : (
         <div className="activity-layout fill">
           <div className="activity-list-pane">
+            {costs.done > 0 && (
+              <div className="activity-costs" title="Every finished task's cost, with what failed and stopped tasks cost added in — what getting one thing done really costs.">
+                <span>
+                  <strong>{formatCost(costs.perDone)}</strong> per finished task
+                </span>
+                {costs.wastedTasks > 0 && (
+                  <span className="muted">
+                    {formatCost(costs.wasted)} on {costs.wastedTasks} failed or stopped
+                  </span>
+                )}
+              </div>
+            )}
             <div className="activity-tools">
               <Input allowClear prefix={<Search size={14} className="muted" />} placeholder="Search tasks" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search tasks" />
               <Segmented<Filter>
