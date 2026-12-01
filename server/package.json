@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "description": "Web Agent's account e-mails (confirm, set password, invite) in its own design, sent from Gmail. Runs on Vercel.",
-  "engines": { "node": ">=20" },
+  "engines": { "node": "22.x" },
   "dependencies": {
     "cors": "2.8.6",
     "express": "5.3.0",
