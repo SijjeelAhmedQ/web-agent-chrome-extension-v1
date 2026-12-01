@@ -127,7 +127,9 @@ describe('site-based setup', () => {
     const raw = JSON.parse(JSON.stringify({ ...config, sites: [{ name: 'Old', sites: ['x.test'], knowledge: [{ id: 'k', kind: 'rule', title: 't', content: 'c' }] }] }));
     const loaded = normalizeConfig(raw);
     expect(loaded.sites[0]).toMatchObject({ name: 'Old', enabled: true, skillIds: [], customToolIds: [], disabledToolIds: [], providerId: null, model: '' });
-    expect(loaded.sites[0].knowledge[0].enabled).toBe(true);
+    // Its knowledge is in a knowledge base for its address, written by hand.
+    const kb = loaded.knowledgeBases.find((k) => k.sites.includes('x.test'))!;
+    expect(kb.entries[0]).toMatchObject({ enabled: true, source: 'hand' });
     expect(normalizeConfig({ ...config, sites: undefined } as unknown as AppConfig, false).sites).toEqual([]);
   });
 
@@ -168,7 +170,7 @@ describe('adding a backup file to the setup', () => {
     const { config, added } = mergeConfig(mine, backup);
     expect(config.agents.map((a) => a.name)).toContain('indici agent');
     expect(config.agents.length).toBe(mine.agents.length + 1);
-    expect(config.sites[0].knowledge[0].title).toBe('Pop-ups');
+    expect(config.knowledgeBases.find((k) => k.sites.includes('pmstraining.vitonta.com'))?.entries[0].title).toBe('Pop-ups');
     expect(config.providers).toHaveLength(1); // the file's OpenRouter is the one already here
     expect(config.sites[0].providerId).toBe('or');
     expect(config.providers[0].apiKey).toBe('sk-mine');

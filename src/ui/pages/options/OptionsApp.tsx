@@ -1,5 +1,5 @@
 import { Drawer, Segmented, Tooltip } from 'antd';
-import { BookOpen, Globe,
+import { Globe,
   Activity,
   Blocks,
   Bot,
@@ -33,7 +33,7 @@ import { AgentsPage } from './AgentsPage';
 import { CostPage } from './CostPage';
 import { ModelsPage } from './ModelsPage';
 import { AdvancedPage, AppearancePage, BehaviorPage, GeneralPage, PermissionsPage, PrivacyPage } from './PreferencePages';
-import { KnowledgeBaseDetailPage, KnowledgeBasesPage } from './KnowledgeBasesPage';
+import { KnowledgeBaseDetailPage } from './KnowledgeBasesPage';
 import { SiteDetailPage, SitesPage } from './SitesPage';
 import { SkillsPage } from './SkillsPage';
 import { ToolsPage } from './ToolsPage';
@@ -53,7 +53,6 @@ const NAV = [
     ],
   },
   { group: 'Site base', items: [{ to: '/sites', label: 'Sites', icon: Globe }] },
-  { group: 'Knowledge Gather Agent', items: [{ to: '/knowledge', label: 'Knowledge bases', icon: BookOpen }] },
   {
     group: 'Preferences',
     items: [
@@ -205,7 +204,8 @@ function Shell() {
               <Route path="/voice" element={<VoicePage />} />
               <Route path="/sites" element={<SitesPage />} />
               <Route path="/sites/:siteId" element={<SiteDetailPage />} />
-              <Route path="/knowledge" element={<KnowledgeBasesPage />} />
+              {/* Knowledge bases are part of Sites now (one place for a site and what the agent knows of it). */}
+              <Route path="/knowledge" element={<Navigate to="/sites" replace />} />
               <Route path="/knowledge/:baseId" element={<KnowledgeBaseDetailPage />} />
               <Route path="/general" element={<GeneralPage />} />
               <Route path="/appearance" element={<AppearancePage />} />

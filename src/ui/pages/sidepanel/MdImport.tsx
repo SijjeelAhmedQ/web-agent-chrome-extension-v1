@@ -85,7 +85,7 @@ export function MdImport({ file, tab, onClose }: { file: UploadedFile; tab: Acti
           </div>
         </div>
         <div className="crawl-actions">
-          <Button onClick={() => void openConfiguration('/knowledge')}>Open knowledge base</Button>
+          <Button onClick={() => void openConfiguration('/sites')}>Open knowledge base</Button>
           <Button type="primary" onClick={onClose}>
             Done
           </Button>

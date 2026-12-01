@@ -2918,7 +2918,7 @@ export class CrawlRun {
     const stale: StaleEntry[] = [];
     for (const e of kb.entries) {
       // What the user wrote in a file, or what this crawl wrote again, is not stale.
-      if (e.source === 'md' || rewritten.has(entryKey(e.kind, e.title))) continue;
+      if (e.source === 'md' || e.source === 'hand' || rewritten.has(entryKey(e.kind, e.title))) continue;
       const paths = [...new Set(e.content.match(/(?<![\w.:/])\/[\w\-./%]*[\w\-%]/g) ?? [])].slice(0, 6);
       const templates = paths.map((p) => templateOf(origin + p));
       const goneWhy = templates.map((t) => this.gone.get(t)).find(Boolean);

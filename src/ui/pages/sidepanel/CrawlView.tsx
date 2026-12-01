@@ -349,7 +349,7 @@ function StartForm({ tab, crawler, disabled, autoStart, onUpload }: { tab: Activ
       {fileError && <div className="crawl-note warn">{fileError}</div>}
       {!config.providers.length && <div className="crawl-note warn">Connect an AI model first (Settings → Models).</div>}
       {disabled && <div className="crawl-note">The agent is busy with a task — wait for it to finish.</div>}
-      <button type="button" className="link-btn" onClick={() => void openConfiguration('/knowledge')}>
+      <button type="button" className="link-btn" onClick={() => void openConfiguration('/sites')}>
         Knowledge bases and crawler settings
       </button>
     </div>
@@ -785,7 +785,7 @@ function Saved({ crawler }: { crawler: Crawler }) {
         </div>
       )}
       <div className="crawl-actions">
-        <Button onClick={() => void openConfiguration('/knowledge')} icon={<BookOpen size={14} />}>
+        <Button onClick={() => void openConfiguration('/sites')} icon={<BookOpen size={14} />}>
           Open knowledge base
         </Button>
         <Button type="primary" onClick={crawler.reset}>

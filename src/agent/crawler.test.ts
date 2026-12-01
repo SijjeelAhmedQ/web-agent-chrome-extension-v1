@@ -129,7 +129,12 @@ describe('saving the knowledge', () => {
 });
 
 describe('the web agent reads the gathered knowledge base', () => {
-  const site: SiteProfile = normalizeConfig({ sites: [{ id: 's1', name: 'Old', sites: ['app.a.com'], knowledge: [{ id: 'o1', kind: 'rule', title: 'Old', content: 'old', enabled: true, createdAt: 0, updatedAt: 0 }], neverClick: ['Pharmac'], agentIds: ['x'] } as SiteProfile] }, false).sites[0];
+  // A site that still holds its own knowledge (the runtime reads it where no knowledge base is on).
+  const site: SiteProfile = {
+    ...normalizeConfig({ sites: [{ id: 's1', name: 'Old', sites: ['app.a.com'], agentIds: ['x'] } as SiteProfile] }, false).sites[0],
+    knowledge: [{ id: 'o1', kind: 'rule', title: 'Old', content: 'old', enabled: true, createdAt: 0, updatedAt: 0 }],
+    neverClick: ['Pharmac'],
+  };
   const kb: KnowledgeBase = { ...newKnowledgeBase('https://app.a.com'), entries: [{ id: 'n1', kind: 'rule', title: 'New', content: 'new', enabled: true, createdAt: 0, updatedAt: 0 }], neverClick: ['Delete'] };
   const config = (sites: SiteProfile[], bases: KnowledgeBase[]): AppConfig => ({ ...defaultConfig(), sites, knowledgeBases: bases });
 
@@ -152,8 +157,18 @@ describe('the web agent reads the gathered knowledge base', () => {
     expect(sitesFor(config([], [kb]), 'https://other.com')).toEqual([]);
   });
 
-  it('old setups load with no knowledge bases', () => {
-    expect(normalizeConfig({ sites: [] } as Partial<AppConfig>).knowledgeBases).toEqual([]);
+  it('a site’s own knowledge moves into its knowledge base, written by hand — once', () => {
+    const loaded = normalizeConfig({ sites: [{ id: 's1', name: 'Old', sites: ['app.a.com'], knowledge: [{ id: 'o1', kind: 'rule', title: 'Old', content: 'old', enabled: true, createdAt: 0, updatedAt: 0 }], neverClick: ['Pharmac'] } as SiteProfile] } as Partial<AppConfig>, false);
+    expect(loaded.sites[0]).toMatchObject({ knowledge: [], neverClick: [] });
+    expect(loaded.knowledgeBases).toHaveLength(1);
+    expect(loaded.knowledgeBases[0]).toMatchObject({ name: 'Old', sites: ['app.a.com'], neverClick: ['Pharmac'] });
+    expect(loaded.knowledgeBases[0].entries[0]).toMatchObject({ id: 'o1', source: 'hand' });
+    // Loaded again: nothing moves twice.
+    expect(normalizeConfig(loaded, false).knowledgeBases[0].entries).toHaveLength(1);
+    // Into the site's knowledge base when it has one: next to what was crawled.
+    const both = normalizeConfig({ sites: [{ id: 's1', name: 'Old', sites: ['app.a.com'], knowledge: [{ id: 'o1', kind: 'rule', title: 'Old', content: 'old', enabled: true, createdAt: 0, updatedAt: 0 }] } as SiteProfile], knowledgeBases: [kb] } as Partial<AppConfig>, false);
+    expect(both.knowledgeBases).toHaveLength(1);
+    expect(both.knowledgeBases[0].entries.map((e) => e.id)).toEqual(['n1', 'o1']);
   });
 });
 

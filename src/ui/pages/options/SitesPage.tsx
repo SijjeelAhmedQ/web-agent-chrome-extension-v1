@@ -20,6 +20,8 @@ import { CustomToolEditor } from './ToolsPage';
 import { ModelPicker } from '../../components/ModelPicker';
 import { useActionModels } from '../../hooks/useModelList';
 import { FitList, SectionGroup } from './layout';
+import { CrawlerSettingsSection, ImportKnowledgeButton } from './KnowledgeBasesPage';
+import { normalizeKnowledgeBase } from '@/shared/storage/configStore';
 
 export const KIND_ICON: Record<KnowledgeKind, typeof Compass> = { rule: ShieldCheck, navigation: Compass, page: FileText, workflow: ListOrdered };
 export const KIND_HELP: Record<KnowledgeKind, string> = {
@@ -55,8 +57,47 @@ function SiteMark({ site, size = 34 }: { site: Pick<SiteProfile, 'color' | 'name
 
 // ---------- List of sites ----------
 
+/**
+ * Knowledge bases no site is for (one imported, or made before sites had them): listed under the sites, each made a
+ * site with one click.
+ */
+function KnowledgeWithoutSite() {
+  const { sites, knowledgeBases } = useAppSelector((s) => s.config.config);
+  const dispatch = useAppDispatch();
+  const navigate = useNavigate();
+  const alone = (knowledgeBases ?? []).filter((kb) => !sites.some((s) => s.sites.some((h) => kb.sites.some((k) => k.toLowerCase() === h.toLowerCase()))));
+  if (!alone.length) return null;
+  return (
+    <Section title="Knowledge without a site" description="Learned or imported, but no site is set up for it yet. Make it a site to give it its agent, skills, tools and model.">
+      <div className="list-card" role="list" aria-label="Knowledge without a site">
+        {alone.map((kb) => (
+          <div key={kb.id} className={`list-row ${kb.enabled ? '' : 'is-off'}`} role="button" tabIndex={0} onClick={() => navigate(`/knowledge/${kb.id}`)} onKeyDown={(e) => e.key === 'Enter' && navigate(`/knowledge/${kb.id}`)}>
+            <span className="list-icon">
+              <BookOpen size={16} />
+            </span>
+            <span className="list-main">
+              <span className="list-title">{kb.name}</span>
+              <span className="list-desc mono">{kb.sites.join(', ') || 'No address'}</span>
+            </span>
+            <span className="list-side" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+              <span className="pill">{kb.entries.length} entries</span>
+              <Button size="small" onClick={() => dispatch(configActions.adoptKnowledgeBase(kb.id))} disabled={!kb.sites.length}>
+                Make it a site
+              </Button>
+            </span>
+          </div>
+        ))}
+      </div>
+    </Section>
+  );
+}
+
 /** The learned knowledge base the agent uses on this site in place of the site's own knowledge (when it has entries).*/
-const learnedFor = (bases: KnowledgeBase[] | undefined, site: SiteProfile) => site.sites[0] ? knowledgeBaseFor({ knowledgeBases: bases ?? [] }, `https://${site.sites[0].replace(/^\*\./, '')}/`) : undefined;
+/** On or off: a site's knowledge base is the one for its address (switched off, it is still where its knowledge is). */
+const learnedFor = (bases: KnowledgeBase[] | undefined, site: SiteProfile): KnowledgeBase | undefined => {
+  const hosts = site.sites.map((h) => h.toLowerCase());
+  return (bases ?? []).find((k) => k.sites.some((h) => hosts.includes(h.toLowerCase()))) ?? (site.sites[0] ? knowledgeBaseFor({ knowledgeBases: bases ?? [] }, `https://${site.sites[0].replace(/^\*\./, '')}/`) : undefined);
+};
 
 /**
  * The knowledge and never-click list the agent really uses on a site: its learned knowledge base's while that is on
@@ -66,7 +107,7 @@ const learnedFor = (bases: KnowledgeBase[] | undefined, site: SiteProfile) => si
 function useSiteKnowledge(site: SiteProfile) {
   const dispatch = useAppDispatch();
   const learned = learnedFor(useAppSelector((s) => s.config.config.knowledgeBases), site);
-  const inUse = learned && learned.entries.some((e) => e.enabled) ? learned : undefined;
+  const inUse = learned;
   const view: SiteProfile = inUse ? { ...site, knowledge: inUse.entries, neverClick: inUse.neverClick } : site;
   const save = (patch: { knowledge?: KnowledgeEntry[]; neverClick?: string[] }) => {
     if (inUse) {
@@ -78,6 +119,19 @@ function useSiteKnowledge(site: SiteProfile) {
           updatedAt: Date.now(),
         }),
       );
+    } else if (site.sites.length) {
+      // No knowledge base for this site yet: one is made for it — all knowledge lives in knowledge bases.
+      const kb = normalizeKnowledgeBase({
+        id: `kbase_${site.id}`,
+        name: site.name,
+        sites: [...site.sites],
+        startUrl: `https://${site.sites[0].replace(/^\*\./, '')}/`,
+        enabled: site.enabled,
+        entries: (patch.knowledge ?? []).map((e) => ({ ...e, source: e.source ?? ('hand' as const) })),
+        neverClick: patch.neverClick ?? [],
+        pages: [],
+      });
+      dispatch(configActions.upsertKnowledgeBase(kb));
     } else dispatch(configActions.upsertSite({ ...site, ...patch }));
   };
   return { learned: inUse, view, save };
@@ -93,9 +147,10 @@ export function SitesPage() {
     <>
       <PageHeader
         title="Sites"
-        description="Site-based setup: what the agent knows about one website, and the skills, tools and model it uses there. It switches on by itself when the agent’s tab is on that site — on top of the agent’s own setup."
+        description="Each website the agent works on: its knowledge (learned with Learn this site in the side panel, or written by hand), and the agent, skills, tools and model it uses there. It switches on by itself when the agent’s tab is on that site."
         actions={
           <>
+            <ImportKnowledgeButton />
             <Dropdown
               trigger={['click']}
               menu={{
@@ -126,7 +181,8 @@ export function SitesPage() {
           }
         />
       ) : (
-        <FitList className="list-card" label="Sites">
+        // A plain list, not one fitted to the room left: the crawler settings below take that room.
+        <div className="list-card" role="list" aria-label="Sites">
           {sites.map((site) => (
             <div key={site.id} className={`list-row site-row ${site.enabled ? '' : 'is-off'}`} role="button" tabIndex={0} onClick={() => navigate(`/sites/${site.id}`)} onKeyDown={(e) => e.key === 'Enter' && navigate(`/sites/${site.id}`)}>
               <SiteMark site={site} />
@@ -146,12 +202,26 @@ export function SitesPage() {
                   <Webhook size={11} /> {site.customToolIds.length}
                 </span>
                 {!site.sites.length && <span className="pill warning">Needs an address</span>}
-                <Switch size="small" checked={site.enabled} onChange={(v) => dispatch(configActions.upsertSite({ ...site, enabled: v }))} aria-label={`${site.name} ${site.enabled ? 'on' : 'off'}`} />
+                <Switch
+                  size="small"
+                  checked={site.enabled}
+                  onChange={(v) => {
+                    // One switch: the site and its knowledge base go on and off together.
+                    dispatch(configActions.upsertSite({ ...site, enabled: v }));
+                    const kb = learnedFor(knowledgeBases, site);
+                    if (kb) dispatch(configActions.upsertKnowledgeBase({ ...kb, enabled: v }));
+                  }}
+                  aria-label={`${site.name} ${site.enabled ? 'on' : 'off'}`}
+                />
               </span>
             </div>
           ))}
-        </FitList>
+        </div>
       )}
+
+      <KnowledgeWithoutSite />
+
+      <CrawlerSettingsSection />
 
       <NewSiteModal
         value={creating}
@@ -285,7 +355,7 @@ export function SiteDetailPage() {
         activeKey={tab}
         onChange={setTab}
         items={[
-          { key: 'knowledge', label: `Knowledge base (${learnedFor(knowledgeBases, site)?.enabled ? learnedFor(knowledgeBases, site)!.entries.length : site.knowledge.length})`, children: <KnowledgeTab site={site} /> },
+          { key: 'knowledge', label: `Knowledge (${learnedFor(knowledgeBases, site)?.entries.length ?? site.knowledge.length})`, children: <KnowledgeTab site={site} /> },
           { key: 'agents', label: `Agents (${site.agentIds.length})`, children: <AgentsTab site={site} /> },
           { key: 'skills', label: `Skills (${site.skillIds.length})`, children: <SkillsTab site={site} /> },
           { key: 'tools', label: 'Tools', children: <ToolsTab site={site} /> },
@@ -308,32 +378,41 @@ function KnowledgeTab({ site }: { site: SiteProfile }) {
   const kinds = Object.keys(KNOWLEDGE_KINDS) as KnowledgeKind[];
   const navigate = useNavigate();
   const learned = learnedFor(useAppSelector((s) => s.config.config.knowledgeBases), site);
-  // What the agent uses here: the learned knowledge base when it is on (its entries listed, added to and edited
-  // here as the site's own are), else the entries written for the site.
-  const useLearned = !!learned?.enabled;
-  const entries = useLearned ? learned!.entries : site.knowledge;
+  // All of a site's knowledge is in its knowledge base — learned by crawling and written by hand, one list. A site
+  // with none yet gets one with its first entry. (A site with no address keeps its entries until it has one.)
+  const entries = learned ? learned.entries : site.knowledge;
   const shown = entries.filter((k) => filter === 'all' || k.kind === filter);
   const saveEntry = (entry: KnowledgeEntry) => {
-    if (!useLearned) return dispatch(configActions.upsertKnowledge({ siteId: site.id, entry }));
     const now = Date.now();
-    const there = learned!.entries.some((e) => e.id === entry.id);
-    const next = { ...entry, updatedAt: now, createdAt: entry.createdAt || now };
-    dispatch(configActions.upsertKnowledgeBase({ ...learned!, entries: there ? learned!.entries.map((e) => (e.id === entry.id ? next : e)) : [...learned!.entries, next], updatedAt: now }));
+    // Written or changed here: by hand — a crawl never overwrites it.
+    const next: KnowledgeEntry = { ...entry, source: entry.source === 'md' ? 'md' : 'hand', updatedAt: now, createdAt: entry.createdAt || now };
+    if (learned) {
+      const there = learned.entries.some((e) => e.id === entry.id);
+      return dispatch(configActions.upsertKnowledgeBase({ ...learned, entries: there ? learned.entries.map((e) => (e.id === entry.id ? next : e)) : [...learned.entries, next], updatedAt: now }));
+    }
+    if (!site.sites.length) return dispatch(configActions.upsertKnowledge({ siteId: site.id, entry: next }));
+    dispatch(
+      configActions.upsertKnowledgeBase(
+        normalizeKnowledgeBase({ id: `kbase_${site.id}`, name: site.name, sites: [...site.sites], startUrl: `https://${site.sites[0].replace(/^\*\./, '')}/`, enabled: site.enabled, entries: [next], neverClick: [], pages: [] }),
+      ),
+    );
   };
   const deleteEntry = (entry: KnowledgeEntry) => {
-    if (!useLearned) return dispatch(configActions.deleteKnowledge({ siteId: site.id, entryId: entry.id }));
-    dispatch(configActions.upsertKnowledgeBase({ ...learned!, entries: learned!.entries.filter((e) => e.id !== entry.id), updatedAt: Date.now() }));
+    if (!learned) return dispatch(configActions.deleteKnowledge({ siteId: site.id, entryId: entry.id }));
+    dispatch(configActions.upsertKnowledgeBase({ ...learned, entries: learned.entries.filter((e) => e.id !== entry.id), updatedAt: Date.now() }));
   };
 
   return (
     <>
       {learned && (
-        <div className="inline-note">
-          {learned.enabled
-            ? `These are the ${learned.entries.length} entries the Knowledge Gather Agent learned here (“${learned.name}”) — the agent uses them. What you add or change here is saved there.`
-            : `“${learned.name}” (${learned.entries.length} learned entries) is switched off — the agent uses the entries below.`}{' '}
+        <div className="inline-note kb-summary">
+          <span>
+            {learned.entries.length} entries — {learned.entries.filter((e) => e.source === 'hand').length} written by hand
+            {learned.pages.length ? `, ${learned.pages.length} pages learned, last crawl ${learned.lastCrawlAt ? new Date(learned.lastCrawlAt).toLocaleDateString() : '—'}` : ''}. A crawl never changes the ones written by hand.
+            {!learned.enabled && ' Switched off: the agent doesn’t use it.'}
+          </span>
           <Button size="small" icon={<BookOpen size={13} />} onClick={() => navigate(`/knowledge/${learned.id}`)}>
-            Open the learned knowledge
+            Pages and export
           </Button>
         </div>
       )}
@@ -385,6 +464,8 @@ function KnowledgeTab({ site }: { site: SiteProfile }) {
                   <span className="list-desc">{k.kind === 'workflow' && k.trigger ? `For: “${k.trigger}”` : k.content.split('\n')[0]}</span>
                 </span>
                 <span className="list-side" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                  {k.source === 'hand' && <span className="pill">By hand</span>}
+                  {k.source === 'md' && <span className="pill">From a file</span>}
                   <span className="pill">{KNOWLEDGE_KINDS[k.kind].label}</span>
                   <Switch size="small" checked={k.enabled} onChange={(v) => saveEntry({ ...k, enabled: v })} aria-label={`${k.title} ${k.enabled ? 'on' : 'off'}`} />
                 </span>

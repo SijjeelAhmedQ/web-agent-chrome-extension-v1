@@ -115,7 +115,11 @@ describe('the setup that comes with the extension', () => {
     expect(a.instructions).toContain('only filter the list');
     expect(a).toMatchObject({ providerId: 'or', model: 'm', decisionModel: 'c' });
     expect(now.settings.pickableModels?.map((m) => m.id)).toEqual(['s', 'm', 'b']);
-    expect(s.knowledge.length).toBeGreaterThan(20);
+    // Its knowledge is in its knowledge base now, written by hand.
+    expect(s.knowledge).toEqual([]);
+    const kb = now.knowledgeBases.find((k) => k.sites.some((h) => s.sites.includes(h)))!;
+    expect(kb.entries.length).toBeGreaterThan(20);
+    expect(kb.entries.every((e) => e.source === 'hand')).toBe(true);
     expect(s).toMatchObject({ providerId: 'or', model: 'm', enabled: false });
     expect(now.settings.builtInStamp).toBe(BUILT_IN_STAMP);
   });

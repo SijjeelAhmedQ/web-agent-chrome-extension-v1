@@ -168,10 +168,10 @@ export interface KnowledgeEntry {
   createdAt: number;
   updatedAt: number;
   /**
-   * Where it came from: a Markdown file the user uploaded wins over what a crawl learns — a later crawl never
-   * overwrites it. Unset: written by hand or before this was kept.
+   * Where it came from: a Markdown file the user uploaded ('md') or written by hand ('hand') wins over what a crawl
+   * learns — a later crawl never overwrites it. Unset: before this was kept.
    */
-  source?: 'md' | 'crawl';
+  source?: 'md' | 'crawl' | 'hand';
 }
 
 /**

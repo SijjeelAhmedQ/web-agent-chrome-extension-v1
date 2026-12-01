@@ -123,7 +123,7 @@ export function mergeIntoBase(
     const fields = { kind: p.kind, title: p.title.trim(), content: p.content.trim(), ...(p.kind === 'workflow' ? { trigger: p.trigger?.trim() ?? '' } : {}) };
     if (i >= 0) {
       // What the user wrote in a file is what holds: a crawl doesn't overwrite it.
-      if (source === 'crawl' && entries[i].source === 'md') {
+      if (source === 'crawl' && (entries[i].source === 'md' || entries[i].source === 'hand')) {
         kept++;
         continue;
       }

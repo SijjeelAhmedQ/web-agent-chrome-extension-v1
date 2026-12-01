@@ -122,7 +122,55 @@ export function normalizeConfig(raw: Partial<AppConfig> | undefined, builtIns = 
   if (config.settings.defaultProviderId && !config.providers.some((p) => p.id === config.settings.defaultProviderId)) {
     config.settings.defaultProviderId = config.providers[0]?.id ?? null;
   }
-  return builtIns ? withBuiltIns(config) : config;
+  return knowledgeIntoBases(builtIns ? withBuiltIns(config) : config);
+}
+
+/**
+ * All knowledge lives in knowledge bases: a site's own entries (written by hand, or built in) and its never-click list
+ * move into the knowledge base of its address — made for it when there is none — marked as written by hand, so a crawl
+ * never overwrites them. Once: the site keeps none after. (The agent read a site's knowledge base in place of the
+ * site's own anyway.)
+ */
+export function knowledgeIntoBases(config: AppConfig): AppConfig {
+  if (!config.sites.some((s) => s.knowledge.length || s.neverClick?.length)) return config;
+  const bases = [...config.knowledgeBases];
+  const sites = config.sites.map((site) => {
+    if (!site.knowledge.length && !site.neverClick?.length) return site;
+    const hosts = site.sites.map((h) => h.toLowerCase());
+    const i = bases.findIndex((k) => k.sites.some((h) => hosts.includes(h.toLowerCase())));
+    const moved = site.knowledge.map((e) => ({ ...e, source: e.source ?? ('hand' as const) }));
+    if (i < 0) {
+      bases.push(
+        normalizeKnowledgeBase({
+          id: `kbase_${site.id}`,
+          name: site.name,
+          sites: [...site.sites],
+          startUrl: site.sites[0] ? `https://${site.sites[0].replace(/^\*\./, '')}/` : '',
+          enabled: site.enabled,
+          entries: moved,
+          neverClick: [...(site.neverClick ?? [])],
+          pages: [],
+          createdAt: site.createdAt,
+          updatedAt: Date.now(),
+        }),
+      );
+    } else {
+      const kb = bases[i];
+      const key = (e: { kind: string; title: string }) => `${e.kind}|${e.title.trim().toLowerCase()}`;
+      const entries = [...kb.entries];
+      for (const e of moved) {
+        const j = entries.findIndex((x) => key(x) === key(e));
+        // A crawl's entry of the same title gives way to the one written by hand; one the user edited there stays.
+        if (j < 0) entries.push(e);
+        else if (entries[j].source === 'crawl' || !entries[j].source) entries[j] = { ...e, id: entries[j].id };
+      }
+      const never = [...kb.neverClick];
+      for (const n of site.neverClick ?? []) if (!never.some((x) => x.toLowerCase() === n.toLowerCase())) never.push(n);
+      bases[i] = normalizeKnowledgeBase({ ...kb, entries, neverClick: never, updatedAt: Date.now() });
+    }
+    return { ...site, knowledge: [], neverClick: [] };
+  });
+  return { ...config, sites, knowledgeBases: bases };
 }
 
 /**

@@ -1,9 +1,8 @@
-import { App, Button, Dropdown, Input, InputNumber, Modal, Segmented, Select, Switch, Tabs } from 'antd';
-import { ArrowLeft, BookOpen, ChevronDown, Download, FileJson, GraduationCap, Plus, Trash2, Upload } from 'lucide-react';
+import { App, Button, Dropdown, Input, InputNumber, Segmented, Select, Switch, Tabs } from 'antd';
+import { ArrowLeft, BookOpen, ChevronDown, Download, FileJson, Plus, Trash2, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { knowledgeFileName, knowledgeFileText } from '@/agent/crawler/mdImport';
-import { hostOf, newKnowledgeBase } from '@/agent/crawler/merge';
 import { KNOWLEDGE_KINDS } from '@/agent/planner/siteKnowledge';
 import { DEFAULT_ASK_WORDS, DEFAULT_SAME_SCREEN_WORDS } from '@/shared/constants/crawlerWords';
 import { crawlerSettings } from '@/shared/constants/defaults';
@@ -13,7 +12,7 @@ import { uid } from '@/shared/utils';
 import { useAppDispatch, useAppSelector } from '@/store';
 import { configActions } from '@/store/configSlice';
 import { FitList } from './layout';
-import { EmptyBlock, FieldLabel, PageHeader, Section, SettingRow } from './parts';
+import { EmptyBlock, FieldLabel, Section, SettingRow } from './parts';
 import { ModelPicker } from '../../components/ModelPicker';
 import { useActionModels } from '../../hooks/useModelList';
 import { KIND_HELP, KIND_ICON, KnowledgeEditor } from './SitesPage';
@@ -31,16 +30,11 @@ const newEntry = (kind: KnowledgeKind): KnowledgeEntry => {
 
 const when = (t?: number) => (t ? new Date(t).toLocaleString() : 'never');
 
-export function KnowledgeBasesPage() {
-  const bases = useAppSelector((s) => s.config.config.knowledgeBases ?? []);
+/** Import a knowledge base file (one exported here, or several): added — the same id replaced — with its site and agent. */
+export function ImportKnowledgeButton() {
   const dispatch = useAppDispatch();
-  const navigate = useNavigate();
-  const [adding, setAdding] = useState(false);
-  const [address, setAddress] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
   const { message } = App.useApp();
-
-  /** A knowledge base file — one exported here, or a file of several ({ knowledgeBases: [...] }) — added; the same id is replaced. */
   const importFile = async (file: File) => {
     try {
       const parsed = JSON.parse(await file.text()) as { knowledgeBases?: Partial<KnowledgeBase>[] } & Partial<KnowledgeBase>;
@@ -56,88 +50,27 @@ export function KnowledgeBasesPage() {
       message.error("That file isn't a knowledge base.");
     }
   };
-
-  const create = () => {
-    const url = /^[a-z]+:\/\//i.test(address.trim()) ? address.trim() : `https://${address.trim()}`;
-    if (!hostOf(url)) return;
-    const kb = newKnowledgeBase(url);
-    dispatch(configActions.upsertKnowledgeBase(kb));
-    setAdding(false);
-    setAddress('');
-    navigate(`/knowledge/${kb.id}`);
-  };
-
   return (
     <>
-      <PageHeader
-        title="Knowledge bases"
-        description={
-          <>
-            What the Knowledge Gather Agent learned by exploring websites. Start it with <GraduationCap size={13} style={{ verticalAlign: '-2px' }} /> <strong>Learn this site</strong> in the side panel. On a site with a knowledge base here, the agent uses only this one — not the Site base’s knowledge.
-          </>
-        }
-        actions={
-          <>
-            <input
-              ref={fileInput}
-              type="file"
-              accept="application/json,.json"
-              hidden
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) void importFile(f);
-                e.target.value = '';
-              }}
-            />
-            <Button icon={<Upload size={16} />} onClick={() => fileInput.current?.click()}>
-              Import
-            </Button>
-            <Button type="primary" icon={<Plus size={16} />} onClick={() => setAdding(true)}>
-              New knowledge base
-            </Button>
-          </>
-        }
+      <input
+        ref={fileInput}
+        type="file"
+        accept="application/json,.json"
+        hidden
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void importFile(f);
+          e.target.value = '';
+        }}
       />
-
-      {bases.length === 0 ? (
-        <EmptyBlock icon={<BookOpen size={22} />} title="Nothing learned yet" text="Open a website, sign in, and press “Learn this site” in the side panel. The agent explores it and writes its knowledge base; you review it before it is saved." />
-      ) : (
-        // A plain list, not one fitted to the room left: the crawler settings below take that room, and a fitted list
-        // shrank to nothing — the knowledge base was there (its text could be copied) but not to be seen.
-        <div className="list-card" role="list" aria-label="Knowledge bases">
-          {bases.map((kb) => (
-            <div key={kb.id} className={`list-row ${kb.enabled ? '' : 'is-off'}`} role="button" tabIndex={0} onClick={() => navigate(`/knowledge/${kb.id}`)} onKeyDown={(e) => e.key === 'Enter' && navigate(`/knowledge/${kb.id}`)}>
-              <span className="list-icon">
-                <BookOpen size={16} />
-              </span>
-              <span className="list-main">
-                <span className="list-title">{kb.name}</span>
-                <span className="list-desc mono">
-                  {kb.sites.join(', ') || 'No address'} · last crawl {when(kb.lastCrawlAt)}
-                </span>
-              </span>
-              <span className="list-side" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-                <span className="pill">{kb.entries.length} entries</span>
-                <span className="pill">{kb.pages.length} pages</span>
-                <Switch size="small" checked={kb.enabled} onChange={(v) => dispatch(configActions.upsertKnowledgeBase({ ...kb, enabled: v }))} aria-label={`${kb.name} ${kb.enabled ? 'on' : 'off'}`} />
-              </span>
-            </div>
-          ))}
-        </div>
-      )}
-
-      <CrawlerSettingsSection />
-
-      <Modal open={adding} title="New knowledge base" okText="Create" onOk={create} okButtonProps={{ disabled: !hostOf(/^[a-z]+:\/\//i.test(address) ? address : `https://${address}`) }} onCancel={() => setAdding(false)}>
-        <FieldLabel htmlFor="kb-address">Website address</FieldLabel>
-        <Input id="kb-address" value={address} onChange={(e) => setAddress(e.target.value)} placeholder="app.example.com" onPressEnter={create} autoFocus />
-        <p className="muted small">An empty knowledge base to fill by hand. “Learn this site” in the side panel adds to it later.</p>
-      </Modal>
+      <Button icon={<Upload size={16} />} onClick={() => fileInput.current?.click()}>
+        Import knowledge
+      </Button>
     </>
   );
 }
 
-function CrawlerSettingsSection() {
+export function CrawlerSettingsSection() {
   const settings = useAppSelector((s) => s.config.config.settings);
   const providers = useAppSelector((s) => s.config.config.providers);
   const dispatch = useAppDispatch();
@@ -256,14 +189,14 @@ export function KnowledgeBaseDetailPage() {
   const [tab, setTab] = useState('entries');
 
   if (!kb) {
-    return <EmptyBlock icon={<BookOpen size={22} />} title="This knowledge base isn’t here anymore" text="It may have been deleted." action={<Button onClick={() => navigate('/knowledge')}>Back</Button>} />;
+    return <EmptyBlock icon={<BookOpen size={22} />} title="This knowledge base isn’t here anymore" text="It may have been deleted." action={<Button onClick={() => navigate('/sites')}>Back</Button>} />;
   }
   const update = (patch: Partial<KnowledgeBase>) => dispatch(configActions.upsertKnowledgeBase({ ...kb, ...patch }));
 
   return (
     <>
-      <button type="button" className="link-btn back-link" onClick={() => navigate('/knowledge')}>
-        <ArrowLeft size={14} /> Knowledge bases
+      <button type="button" className="link-btn back-link" onClick={() => navigate('/sites')}>
+        <ArrowLeft size={14} /> Sites
       </button>
       <header className="page-head site-head">
         <div className="site-head-main">
@@ -308,7 +241,7 @@ export function KnowledgeBaseDetailPage() {
                 okButtonProps: { danger: true },
                 onOk: () => {
                   dispatch(configActions.deleteKnowledgeBase(kb.id));
-                  navigate('/knowledge');
+                  navigate('/sites');
                 },
               })
             }
