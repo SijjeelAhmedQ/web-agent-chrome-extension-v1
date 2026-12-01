@@ -14,6 +14,8 @@ import { useAppDispatch, useAppSelector } from '@/store';
 import { configActions } from '@/store/configSlice';
 import { FitList } from './layout';
 import { EmptyBlock, FieldLabel, PageHeader, Section, SettingRow } from './parts';
+import { ModelPicker } from '../../components/ModelPicker';
+import { useActionModels } from '../../hooks/useModelList';
 import { KIND_HELP, KIND_ICON, KnowledgeEditor } from './SitesPage';
 
 /**
@@ -141,6 +143,8 @@ function CrawlerSettingsSection() {
   const dispatch = useAppDispatch();
   const c = crawlerSettings(settings);
   const set = (patch: Partial<CrawlerSettings>) => dispatch(configActions.updateSettings({ crawler: { ...c, ...patch } }));
+  // The same model picker as everywhere: the chosen connection's models that can act.
+  const writerModels = useActionModels(providers.find((p) => p.id === c.providerId));
   const text = (key: keyof CrawlerSettings, label: string, description?: string) => (
     <SettingRow label={label} description={description} htmlFor={`crawl-${key}`}>
       <Input id={`crawl-${key}`} value={String(c[key] ?? '')} onChange={(e) => set({ [key]: e.target.value })} style={{ width: 240 }} />
@@ -206,14 +210,14 @@ function CrawlerSettingsSection() {
         <WordList value={c.sameScreenWords} fallback={DEFAULT_SAME_SCREEN_WORDS} onChange={(sameScreenWords) => set({ sameScreenWords })} />
       </SettingRow>
       <SettingRow label="Model that writes the knowledge" description="By default the agent’s own model. A stronger model writes better rules and workflows.">
-        <div className="row-gap">
+        <div className="form-stack" style={{ width: 'min(420px, 100%)' }}>
           <Select
             value={c.providerId ?? ''}
             onChange={(v) => set({ providerId: v || null, model: providers.find((p) => p.id === v)?.defaultModel ?? '' })}
             options={[{ value: '', label: 'The agent’s model' }, ...providers.map((p) => ({ value: p.id, label: p.name }))]}
-            style={{ width: 200 }}
+            style={{ width: '100%' }}
           />
-          {c.providerId && <Input value={c.model} onChange={(e) => set({ model: e.target.value })} placeholder="Model" style={{ width: 200 }} aria-label="Model" />}
+          {c.providerId && <ModelPicker value={c.model} onChange={(v) => set({ model: v })} list={writerModels} kind="models that can act" placeholder="Model" ariaLabel="Model that writes the knowledge" help={false} />}
         </div>
       </SettingRow>
     </Section>

@@ -1,4 +1,4 @@
-import { App, AutoComplete, Button, Input, Tooltip } from 'antd';
+import { App, Button, Input, Tooltip } from 'antd';
 import { ArrowDown, ArrowUp, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { fetchOpenRouterModels, withListedDetails, type OpenRouterModel } from '@/agent/llm/openRouterModels';
@@ -8,6 +8,8 @@ import type { PickableModel } from '@/shared/types/config';
 import { toAgentError } from '@/shared/utils/errors';
 import { useAppDispatch, useAppSelector } from '@/store';
 import { configActions } from '@/store/configSlice';
+import { ModelPicker } from '../../components/ModelPicker';
+import { useActionModels } from '../../hooks/useModelList';
 import { Section } from './parts';
 
 const same = (a: PickableModel[], b: PickableModel[]) => JSON.stringify(a) === JSON.stringify(b);
@@ -27,7 +29,9 @@ export function PickableModels() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const openRouter = providers.find((p) => /openrouter\.ai/.test(p.baseUrl));
-  const using = agents.filter((a) => a.decisionModel).length;
+  // The same picker as everywhere: OpenRouter's models that can act (the decision model picks among these).
+  const actionModels = useActionModels(openRouter);
+  const using =agents.filter((a) => a.decisionModel).length;
   const latest = useRef(list);
   latest.current = list;
 
@@ -70,7 +74,6 @@ export function PickableModels() {
     save(next);
   };
 
-  const options = listed.map((m) => ({ value: m.id, label: `${m.name} — ${m.id}` }));
 
   return (
     <Section
@@ -96,15 +99,7 @@ export function PickableModels() {
           return (
             <div key={i} className="pick-row">
               <div className="pick-main">
-                <AutoComplete
-                  value={m.id}
-                  onChange={(v) => setId(i, v)}
-                  options={options}
-                  filterOption={(input, option) => (option?.label ?? '').toLowerCase().includes(input.toLowerCase())}
-                  placeholder="Model id, e.g. openai/gpt-5-mini"
-                  aria-label={`Model ${i + 1}`}
-                  style={{ width: '100%' }}
-                />
+                <ModelPicker value={m.id} onChange={(v) => setId(i, v)} list={actionModels} kind="models that can act" placeholder="Pick a model that can use tools" ariaLabel={`Model ${i + 1}`} help={false} />
                 <Input value={m.note ?? ''} onChange={(e) => change(i, { note: e.target.value })} placeholder="What it is good for (optional), e.g. forms and saving records" aria-label={`Note for model ${i + 1}`} />
                 <div className="pick-facts">
                   {knownModel(m.id)?.label && <span>{knownModel(m.id)!.label}</span>}

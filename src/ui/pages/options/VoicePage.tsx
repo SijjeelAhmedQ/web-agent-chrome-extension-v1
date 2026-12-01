@@ -1,7 +1,9 @@
-import { Button, Input, Select, Slider, Switch } from 'antd';
-import { CheckCircle2, Mic, RefreshCw, Square, XCircle } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
-import { DEFAULT_CLOUD_MODEL, fetchVoiceModels, type VoiceModel } from '@/shared/voice/cloudSpeech';
+import { Button, Input, Slider, Switch } from 'antd';
+import { CheckCircle2, Mic, Square, XCircle } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { DEFAULT_CLOUD_MODEL } from '@/shared/voice/cloudSpeech';
+import { ModelPicker } from '../../components/ModelPicker';
+import { useVoiceModels } from '../../hooks/useModelList';
 import { useNavigate } from 'react-router-dom';
 import type { VoiceSettings } from '@/shared/types/config';
 import { toAgentError } from '@/shared/utils/errors';
@@ -34,36 +36,9 @@ export function VoicePage() {
     void micPermission().then(setPermission);
   }, []);
 
-  // OpenRouter's voice models: fetched fresh every time this page opens (its list changes), and on Refresh.
-  const [cloud, setCloud] = useState<{ status: 'loading' | 'ok' | 'error'; models: VoiceModel[]; message?: string }>({ status: 'loading', models: [] });
-  const loadCloud = () => {
-    setCloud((c) => ({ ...c, status: 'loading' }));
-    fetchVoiceModels()
-      .then((models) => setCloud({ status: 'ok', models }))
-      .catch((err) => setCloud((c) => ({ status: 'error', models: c.models, message: toAgentError(err).userMessage })));
-  };
-  useEffect(loadCloud, []);
+  // OpenRouter's voice models (voice only): fetched fresh every time this page opens, and on Refresh.
+  const voiceModels = useVoiceModels();
   const cloudModel = voice.cloudModel?.trim() || DEFAULT_CLOUD_MODEL;
-  const chosenModel = cloud.models.find((m) => m.id === cloudModel);
-  const cloudOptions = useMemo(() => {
-    const option = (m: VoiceModel) => ({
-      value: m.id,
-      search: `${m.name} ${m.id}`.toLowerCase(),
-      label: (
-        <span className="voice-model-option">
-          <span className="voice-model-name">{m.name}</span>
-          <span className={`voice-model-price ${m.odd ? 'odd' : ''}`}>{m.price}</span>
-        </span>
-      ),
-    });
-    const groups = [
-      { label: 'Recommended — best value', options: cloud.models.filter((m) => m.recommended).map(option) },
-      { label: 'All voice models — cheapest first', options: cloud.models.filter((m) => !m.recommended).map(option) },
-    ].filter((g) => g.options.length);
-    // The model chosen before, though the list doesn't have it (now): still shown, as it is.
-    if (!cloud.models.some((m) => m.id === cloudModel)) groups.unshift({ label: 'Chosen', options: [{ value: cloudModel, search: cloudModel, label: <span className="voice-model-option"><span className="voice-model-name">{cloudModel}</span></span> }] });
-    return groups;
-  }, [cloud.models, cloudModel]);
 
   const check = async () => {
     setHealth({ status: 'checking' });
@@ -174,32 +149,7 @@ export function VoicePage() {
               )}
               <div>
                 <FieldLabel htmlFor="voice-cloud-model">Model</FieldLabel>
-                <div className="row-gap align-center voice-model-row">
-                  <Select
-                    id="voice-cloud-model"
-                    className="voice-model-select"
-                    showSearch
-                    value={cloudModel}
-                    onChange={(v: string) => update({ cloudModel: v })}
-                    options={cloudOptions}
-                    optionFilterProp="search"
-                    loading={cloud.status === 'loading'}
-                    popupMatchSelectWidth
-                    listHeight={360}
-                  />
-                  <Button icon={<RefreshCw size={14} className={cloud.status === 'loading' ? 'spin' : undefined} />} onClick={loadCloud} disabled={cloud.status === 'loading'} aria-label="Fetch the list again">
-                    Refresh
-                  </Button>
-                </div>
-                <div className="field-help">
-                  {cloud.status === 'error'
-                    ? cloud.message
-                    : chosenModel
-                      ? `${chosenModel.why ?? chosenModel.description.split('. ')[0]}. ${chosenModel.price}.`
-                      : cloud.status === 'loading'
-                        ? 'Fetching OpenRouter’s voice models…'
-                        : 'This model isn’t in OpenRouter’s list now — pick another.'}
-                </div>
+                <ModelPicker id="voice-cloud-model" value={cloudModel} onChange={(v) => update({ cloudModel: v || DEFAULT_CLOUD_MODEL })} list={voiceModels} kind="voice models" ariaLabel="Voice model" />
               </div>
             </div>
             <SettingRow label="Only providers that keep no data" description="Patients’ names may be in what you say: only providers that don’t keep the audio get it. A model with none of those then can’t be used — turn this off, or pick another.">

@@ -2734,17 +2734,24 @@ textarea.mono-area {
   padding: 0 0 8px;
 }
 
-/* Voice → OpenRouter: the model picker (name, and its price at the right). */
-.voice-model-row {
-  flex-wrap: nowrap;
+/* The model picker (every model field — voice and action models alike): name, and its price at the right. */
+.model-pick {
+  min-width: 0;
 }
 
-.voice-model-select {
+.model-pick-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.model-pick-select {
   flex: 1;
   min-width: 0;
 }
 
-.voice-model-option {
+.model-pick-option {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
@@ -2752,20 +2759,37 @@ textarea.mono-area {
   min-width: 0;
 }
 
-.voice-model-name {
+.model-pick-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.voice-model-price {
+.model-pick-price {
   flex: none;
   font-size: 12px;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
 
-.voice-model-price.odd {
+.model-pick-price.odd {
   color: var(--warning);
+}
+
+@media (max-width: 520px) {
+  .model-pick-row {
+    flex-wrap: wrap;
+  }
+}
+
+/* A section header's focus ring inside its panel, with its round corners (outside, the panel cut it off). */
+.acc-toggle:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--text) 45%, transparent) !important;
+  outline-offset: -3px !important;
+  border-radius: calc(var(--radius-xl) - 2px);
+}
+
+.acc-toggle:focus:not(:focus-visible) {
+  outline: none;
 }

@@ -1,6 +1,6 @@
-import { App, AutoComplete, Button, Dropdown, Input, InputNumber, Modal, Segmented, Switch, Tooltip } from 'antd';
+import { App, Button, Dropdown, Input, InputNumber, Modal, Segmented, Switch } from 'antd';
 import { DEFAULT_CONTEXT_WINDOW } from '@/agent/llm/ollama';
-import { CheckCircle2, ExternalLink, Laptop, MoreHorizontal, Plus, RefreshCw, Star, Trash2, XCircle, Zap } from 'lucide-react';
+import { CheckCircle2, ExternalLink, Laptop, MoreHorizontal, Plus, Star, Trash2, XCircle, Zap } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { createClient } from '@/agent/llm';
 import { describeCredit, fetchCredit, hasCredit } from '@/agent/llm/credit';
@@ -12,6 +12,8 @@ import { AgentError, toAgentError } from '@/shared/utils/errors';
 import { useAppDispatch, useAppSelector } from '@/store';
 import { configActions } from '@/store/configSlice';
 import { FieldLabel, PageHeader, Section } from './parts';
+import { ModelPicker } from '../../components/ModelPicker';
+import { useActionModels } from '../../hooks/useModelList';
 import { PickableModels } from './PickableModels';
 
 type TestState = { status: 'idle' | 'testing' | 'ok' | 'error'; message?: string };
@@ -225,13 +227,12 @@ function safeHost(url: string): string {
 
 function ProviderEditor({ value, onClose, onSave }: { value: { provider: ProviderConfig; isNew: boolean } | null; onClose: () => void; onSave: (p: ProviderConfig) => void }) {
   const [draft, setDraft] = useState<ProviderConfig | null>(null);
-  const [models, setModels] = useState<string[]>([]);
-  const [loading, setLoading] = useState(false);
   const [test, setTest] = useState<TestState>({ status: 'idle' });
+  // The models this connection offers that can act — the same picker as everywhere (voice models never here).
+  const actionModels = useActionModels(draft ?? undefined);
 
   useEffect(() => {
     setDraft(value ? structuredClone(value.provider) : null);
-    setModels([]);
     setTest({ status: 'idle' });
   }, [value]);
 
@@ -240,19 +241,6 @@ function ProviderEditor({ value, onClose, onSave }: { value: { provider: Provide
   const set = (patch: Partial<ProviderConfig>) => {
     setDraft((d) => (d ? { ...d, ...patch } : d));
     setTest({ status: 'idle' });
-  };
-
-  const load = async () => {
-    setLoading(true);
-    try {
-      const list = await createClient(draft).listModels();
-      setModels(list);
-      if (!list.length) setTest({ status: 'error', message: 'Connected, but the server listed no models.' });
-    } catch (err) {
-      setTest({ status: 'error', message: toAgentError(err).userMessage });
-    } finally {
-      setLoading(false);
-    }
   };
 
   const runTest = async () => {
@@ -336,36 +324,7 @@ function ProviderEditor({ value, onClose, onSave }: { value: { provider: Provide
         )}
         <div>
           <FieldLabel>Model</FieldLabel>
-          <div className="row-gap">
-            <AutoComplete
-              style={{ flex: 1 }}
-              value={draft.defaultModel}
-              onChange={(v) => set({ defaultModel: v })}
-              options={models.map((m) => ({ value: m }))}
-              filterOption={(input, option) => (option?.value ?? '').toLowerCase().includes(input.toLowerCase())}
-              placeholder="Model name"
-            />
-            <Tooltip title="Load the models this server offers">
-              <Button icon={<RefreshCw size={14} className={loading ? 'spin' : ''} />} onClick={() => void load()} disabled={!urlOk} aria-label="Load models">
-                Load
-              </Button>
-            </Tooltip>
-          </div>
-          {preset.models ? (
-            <div className="model-options" role="radiogroup" aria-label="Models on this server">
-              {preset.models.map((m) => (
-                <button key={m.id} type="button" role="radio" aria-checked={draft.defaultModel === m.id} className={`model-option ${draft.defaultModel === m.id ? 'on' : ''}`} onClick={() => set({ defaultModel: m.id })}>
-                  <span className="model-option-head">
-                    <span className="model-option-name">{m.label}</span>
-                    <span className={`pill ${m.tools ? 'success' : 'warning'}`}>{m.tools ? 'Can act' : 'Answers only'}</span>
-                  </span>
-                  <span className="model-option-note">{m.note}</span>
-                </button>
-              ))}
-            </div>
-          ) : (
-            <div className="field-help">Choose a model that supports tool calling.</div>
-          )}
+          <ModelPicker value={draft.defaultModel} onChange={(v) => set({ defaultModel: v })} list={actionModels} kind="models that can act" placeholder="Pick a model that can use tools" ariaLabel="Model" />
         </div>
         {draft.kind !== 'anthropic' && (
           <div className="setting-row bare">

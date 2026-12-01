@@ -17,6 +17,8 @@ import { NamedIcon } from '../../components/icons';
 import { AvatarStack, EmptyBlock, FieldLabel, PageHeader, Section } from './parts';
 import { SkillEditor } from './SkillsPage';
 import { CustomToolEditor } from './ToolsPage';
+import { ModelPicker } from '../../components/ModelPicker';
+import { useActionModels } from '../../hooks/useModelList';
 import { FitList, SectionGroup } from './layout';
 
 export const KIND_ICON: Record<KnowledgeKind, typeof Compass> = { rule: ShieldCheck, navigation: Compass, page: FileText, workflow: ListOrdered };
@@ -1018,6 +1020,8 @@ function ToolsTab({ site }: { site: SiteProfile }) {
 function ModelTab({ site, update }: { site: SiteProfile; update: (patch: Partial<SiteProfile>) => void }) {
   const providers = useAppSelector((s) => s.config.config.providers);
   const provider = providers.find((p) => p.id === site.providerId);
+  // The same model picker as everywhere: the chosen connection's models that can act.
+  const siteModels = useActionModels(provider);
   return (
     <Section title="Model on this site" description={`Leave it on “The agent’s own” to use whatever model each agent is set to. Pick one to run every agent on ${site.name} with it.`}>
       <div className="form-stack padded">
@@ -1033,7 +1037,7 @@ function ModelTab({ site, update }: { site: SiteProfile; update: (patch: Partial
         </div>
         <div>
           <FieldLabel hint={provider ? `Empty → ${provider.defaultModel || 'its default'}` : 'Empty → the agent’s model'}>Model</FieldLabel>
-          <Input value={site.model} onChange={(e) => update({ model: e.target.value })} placeholder={provider?.defaultModel || 'e.g. qwen3.5:9b'} aria-label="Model on this site" />
+          <ModelPicker value={site.model} onChange={(v) => update({ model: v })} list={siteModels} kind="models that can act" placeholder={provider?.defaultModel || 'The agent’s model'} allowClear ariaLabel="Model on this site" />
         </div>
       </div>
     </Section>

@@ -1,34 +1,16 @@
-import { AutoComplete, Button, Checkbox, Drawer, Input, InputNumber, Select, Slider, Switch, Tabs, Tooltip } from 'antd';
-import { RefreshCw } from 'lucide-react';
+import { Button, Checkbox, Drawer, Input, InputNumber, Select, Slider, Switch, Tabs } from 'antd';
 import { useEffect, useMemo, useState } from 'react';
-import { createClient } from '@/agent/llm';
-import { fetchOpenRouterModels, type OpenRouterModel } from '@/agent/llm/openRouterModels';
-import { describePrice } from '@/agent/runtime/modelRoute';
 import { AGENT_COLORS, AGENT_ICONS } from '@/shared/constants/defaults';
 import { BUILT_IN_TOOLS, CUSTOM_PREFIX, TOOL_CATEGORIES, type ToolCategory } from '@/shared/constants/tools';
-import { DEFAULT_DECISION_MODEL, DEFAULT_PICKABLE_MODELS, knownModel, OPENROUTER_MODELS, presetById } from '@/shared/constants/providers';
+import { DEFAULT_DECISION_MODEL, DEFAULT_PICKABLE_MODELS, knownModel } from '@/shared/constants/providers';
 import type { AgentConfig, ConfirmationPolicy } from '@/shared/types/config';
-import { toAgentError } from '@/shared/utils/errors';
 import { useAppSelector } from '@/store';
 import { AgentAvatar } from '../../components/Brand';
 import { NamedIcon } from '../../components/icons';
 import { Accordion, FitList, useFitMode } from './layout';
+import { ModelPicker } from '../../components/ModelPicker';
+import { useActionModels } from '../../hooks/useModelList';
 import { FieldLabel } from './parts';
-
-/**
- * A model field's choices: the ones we know first, then every model the server lists — on OpenRouter each with its
- * price (from OpenRouter's list), so the cheaper one can be chosen.
- */
-function modelOptions(knownIds: string[], listed: OpenRouterModel[], loaded: string[]) {
-  // A model OpenRouter lists with no price (Jev Router: “-1”) costs what the model it routes to costs.
-  const price = (id: string) => {
-    const found = listed.find((m) => m.id === id);
-    return !found ? '' : ` · ${found.price ? describePrice(found.price) : 'price varies by request'}`;
-  };
-  const known = knownIds.map((id) => ({ value: id, label: `${knownModel(id) ? `${knownModel(id)!.label} — ` : ''}${id}${price(id)}` }));
-  const rest = listed.length ? listed.map((m) => ({ value: m.id, label: `${m.name} — ${m.id}${price(m.id)}` })) : loaded.map((m) => ({ value: m, label: m }));
-  return [...known, ...rest.filter((r) => !known.some((k) => k.value === r.value))];
-}
 
 interface Props {
   agent: AgentConfig | null;
@@ -53,18 +35,11 @@ export function AgentEditor({ agent, isNew, onClose, onSave }: Props) {
   const { providers, skills, customTools, settings, agents } = useAppSelector((s) => s.config.config);
   const [draft, setDraft] = useState<AgentConfig | null>(agent);
   const [tab, setTab] = useState('profile');
-  const [models, setModels] = useState<string[]>([]);
-  const [loadingModels, setLoadingModels] = useState(false);
-  const [modelError, setModelError] = useState<string | null>(null);
-  // Every OpenRouter model, with its price, for the decision model: any can decide, not only Jev Router.
-  const [routerModels, setRouterModels] = useState<OpenRouterModel[]>([]);
   const fit = useFitMode();
 
   useEffect(() => {
     setDraft(agent ? structuredClone(agent) : null);
     setTab('profile');
-    setModels([]);
-    setModelError(null);
   }, [agent]);
 
   const provider = useMemo(() => {
@@ -72,38 +47,17 @@ export function AgentEditor({ agent, isNew, onClose, onSave }: Props) {
     return providers.find((p) => p.id === draft.providerId) ?? providers.find((p) => p.id === settings.defaultProviderId) ?? providers[0];
   }, [draft, providers, settings.defaultProviderId]);
 
-  // On OpenRouter: every model it lists, with its price, for the Model and Decision model fields.
-  const routerUrl = provider && /openrouter\.ai/.test(provider.baseUrl) ? provider.baseUrl : null;
-  useEffect(() => {
-    if (!agent || !routerUrl) return;
-    let gone = false;
-    void fetchOpenRouterModels({ baseUrl: routerUrl }).then(
-      (list) => !gone && setRouterModels(list),
-      () => undefined,
-    );
-    return () => {
-      gone = true;
-    };
-  }, [agent, routerUrl]);
+  // The models that can act, the same picker as everywhere: this agent's connection's, and OpenRouter's for the
+  // decision model (any of its models can decide).
+  const agentModels = useActionModels(provider);
+  const openRouter = providers.find((p) => p.preset === 'openrouter') ?? (provider && /openrouter.ai/.test(provider.baseUrl) ? provider : undefined);
+  const decisionModels = useActionModels(openRouter);
 
   if (!draft) return <Drawer open={false} />;
 
   const set = (patch: Partial<AgentConfig>) => setDraft((d) => (d ? { ...d, ...patch } : d));
   const toggleTool = (id: string, on: boolean) => set({ toolIds: on ? [...new Set([...draft.toolIds, id])] : draft.toolIds.filter((t) => t !== id) });
   const toggleSkill = (id: string, on: boolean) => set({ skillIds: on ? [...new Set([...draft.skillIds, id])] : draft.skillIds.filter((t) => t !== id) });
-
-  const loadModels = async () => {
-    if (!provider) return;
-    setLoadingModels(true);
-    setModelError(null);
-    try {
-      setModels(await createClient(provider).listModels());
-    } catch (err) {
-      setModelError(toAgentError(err).userMessage);
-    } finally {
-      setLoadingModels(false);
-    }
-  };
 
   const pickCount = (settings.pickableModels ?? DEFAULT_PICKABLE_MODELS).filter((m) => m.id.trim()).length;
   const categories = Object.keys(TOOL_CATEGORIES) as ToolCategory[];
@@ -222,7 +176,6 @@ export function AgentEditor({ agent, isNew, onClose, onSave }: Props) {
                     value={draft.providerId ?? '__default'}
                     onChange={(v) => {
                       set({ providerId: v === '__default' ? null : v });
-                      setModels([]);
                     }}
                     options={[
                       { value: '__default', label: `Default${providers.length ? ` — ${(providers.find((p) => p.id === settings.defaultProviderId) ?? providers[0])?.name}` : ''}` },
@@ -232,22 +185,7 @@ export function AgentEditor({ agent, isNew, onClose, onSave }: Props) {
                 </div>
                 <div>
                   <FieldLabel hint={provider ? `Leave empty to use ${provider.defaultModel || 'the connection default'}` : undefined}>Model</FieldLabel>
-                  <div className="row-gap">
-                    <AutoComplete
-                      style={{ flex: 1 }}
-                      value={draft.model}
-                      onChange={(v) => set({ model: v })}
-                      options={modelOptions(provider ? (presetById(provider.preset).models ?? []).map((m) => m.id) : [], routerModels, models)}
-                      filterOption={(input, option) => String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())}
-                      placeholder={provider?.defaultModel || 'Model name'}
-                      allowClear
-                    />
-                    <Tooltip title="Load available models">
-                      <Button icon={<RefreshCw size={14} className={loadingModels ? 'spin' : ''} />} onClick={() => void loadModels()} disabled={!provider} aria-label="Load available models" />
-                    </Tooltip>
-                  </div>
-                  {modelError && <div className="field-error">{modelError}</div>}
-                  {models.length > 0 && <div className="field-help">{models.length} models available — start typing to filter.</div>}
+                  <ModelPicker value={draft.model} onChange={(v) => set({ model: v })} list={agentModels} kind="models that can act" placeholder={provider?.defaultModel || 'Model name'} allowClear ariaLabel="Model" />
                   {knownModel(draft.model || provider?.defaultModel || '')?.tools === false && (
                     <div className="inline-note warning" style={{ marginTop: 8 }}>
                       {knownModel(draft.model || provider?.defaultModel || '')!.label} can’t use tools: this agent will read the page and answer, but can’t click, type or navigate.
@@ -259,18 +197,9 @@ export function AgentEditor({ agent, isNew, onClose, onSave }: Props) {
                   <div className="row-gap">
                     <Switch checked={draft.decisionModel != null} onChange={(on) => set({ decisionModel: on ? DEFAULT_DECISION_MODEL : null })} aria-label="Decision model on or off" />
                     {draft.decisionModel != null && (
-                      <AutoComplete
-                        style={{ flex: 1 }}
-                        value={draft.decisionModel}
-                        onChange={(v) => set({ decisionModel: v })}
-                        onBlur={() => {
-                          if (!draft.decisionModel?.trim()) set({ decisionModel: DEFAULT_DECISION_MODEL });
-                        }}
-                        options={modelOptions(OPENROUTER_MODELS.map((m) => m.id), routerModels, models)}
-                        filterOption={(input, option) => String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())}
-                        placeholder={DEFAULT_DECISION_MODEL}
-                        aria-label="Decision model"
-                      />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <ModelPicker value={draft.decisionModel} onChange={(v) => set({ decisionModel: v || DEFAULT_DECISION_MODEL })} list={decisionModels} kind="models that can act" placeholder={DEFAULT_DECISION_MODEL} ariaLabel="Decision model" help={false} />
+                      </div>
                     )}
                   </div>
                   <div className="field-help">

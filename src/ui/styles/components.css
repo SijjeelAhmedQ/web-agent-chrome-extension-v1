@@ -1362,3 +1362,45 @@
 .task-cost {
   font-variant-numeric: tabular-nums;
 }
+
+/* ---------- Dialogs: always inside the window ---------- */
+/* A tall dialog (a connection's settings) ran off the bottom of the window — its Save out of reach — and the page
+   behind it scrolled. Now: the dialog sits inside the window, its title and buttons stay put and only its body
+   scrolls; the page behind it doesn't move. Every dialog of the extension. */
+.ant-modal-wrap {
+  overflow: hidden !important;
+}
+
+.ant-modal-wrap .ant-modal {
+  top: max(16px, 5vh);
+  padding-bottom: 0;
+}
+
+.ant-modal-wrap .ant-modal-content {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 2 * max(16px, 5vh));
+  max-height: calc(100dvh - 2 * max(16px, 5vh));
+}
+
+.ant-modal-wrap .ant-modal-header,
+.ant-modal-wrap .ant-modal-footer {
+  flex: none;
+}
+
+.ant-modal-wrap .ant-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-subtle) transparent;
+  /* Room for the scrollbar, and focus rings at the edge stay visible. */
+  margin-right: -10px;
+  padding-right: 10px;
+}
+
+/* The page behind an open dialog stays still. */
+body:has(.ant-modal-wrap:not([style*='display: none'])) :is(.content, .chat, .fit-list, .activity-list-fit) {
+  overflow: hidden !important;
+}
