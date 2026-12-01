@@ -125,11 +125,18 @@ export function AdminPage() {
   const [users, setUsers] = useState<Profile[] | null>(null);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
-  const load = () => {
+  const [refreshing, setRefreshing] = useState(false);
+  /** Loads the list; `asked` — the admin pressed Refresh, so they see it working and that it's done. */
+  const load = (asked = false) => {
     setError('');
+    setRefreshing(true);
     void listProfiles()
-      .then(setUsers)
-      .catch(() => setError('Couldn’t load the users. Check that the security rules are published.'));
+      .then((list) => {
+        setUsers(list);
+        if (asked) message.success(`List updated — ${list.length} user${list.length === 1 ? '' : 's'}`);
+      })
+      .catch(() => setError('Couldn’t load the users. Check that the security rules are published.'))
+      .finally(() => setRefreshing(false));
   };
   useEffect(() => {
     if (state?.admin) load();
@@ -180,7 +187,7 @@ export function AdminPage() {
         description="Everyone who signed in to Web Agent. Switch someone off and they can’t use it or read their data until you switch them on again."
         actions={
           <span className="admin-actions">
-            <Button icon={<RefreshCw size={15} />} onClick={load}>
+            <Button icon={<RefreshCw size={15} className={refreshing ? 'spin' : undefined} />} disabled={refreshing} onClick={() => load(true)}>
               Refresh
             </Button>
             <Button type="primary" icon={<UserPlus size={15} />} onClick={() => setAdding(true)}>
@@ -248,7 +255,7 @@ export function AdminPage() {
         )}
         <Table<Profile>
           rowKey="uid"
-          loading={users === null && !error}
+          loading={(users === null && !error) || refreshing}
           dataSource={shown}
           pagination={{ pageSize: 20, hideOnSinglePage: true }}
           scroll={{ x: 640 }}
