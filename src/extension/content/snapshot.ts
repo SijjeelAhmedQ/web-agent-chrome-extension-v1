@@ -54,7 +54,9 @@ export function describeElement(el: Element): ElementInfo {
     info.options = options.length > 25 ? [...options.slice(0, 25), `…${options.length - 25} more`] : options;
     if (el.required) info.required = true;
   } else if (isButton(el)) {
-    info.type = el.type;
+    // A <button> outside any form submits nothing, though its type says “submit” (the default for a button with no
+    // type): a shop's “Add to cart” and “Checkout” were all left alone as “submits a form”.
+    info.type = el.type === 'submit' && !el.form ? 'button' : el.type;
   } else if (isAnchor(el) && el.href) {
     info.href = shortHref(el.href);
   } else if (isHTML(el) && el.isContentEditable) {
