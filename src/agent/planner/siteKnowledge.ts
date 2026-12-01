@@ -282,7 +282,14 @@ export function knowledgeSection(profiles: SiteProfile[], request: string, budge
     } else skipped.push(e);
   }
   if (later.length) {
-    lines.push('', `The pages ${later.map((e) => `“${e.title}”`).join(', ')}: what you know about each comes with the step that opens it.`);
+    // Many: counted, not named — 120 page names were 2,500 characters with every call, and each one's entry comes
+    // with the step that opens its page anyway.
+    lines.push(
+      '',
+      later.length >= 8
+        ? `${later.length} other pages: what you know about each comes with the step that opens it (or call site_knowledge with the page's name).`
+        : `The pages ${later.map((e) => `“${e.title}”`).join(', ')}: what you know about each comes with the step that opens it.`,
+    );
   }
   if (skipped.length) {
     // A form's own rules the crawl wrote (“Edit practice member — what its buttons do”, “— field formats”): one per
@@ -298,7 +305,17 @@ export function knowledgeSection(profiles: SiteProfile[], request: string, budge
     const more: string[] = [];
     if (ways.length)
       more.push(`How to reach each page, and how each page works: ${ways.length} entries — a page's comes with the step that opens it; for the way to one, call site_knowledge with the page's name (e.g. “reach Public holidays”), or read the site map.`);
-    if (named.length) more.push(`More knowledge for this site (call site_knowledge with a topic to read one): ${named.map((e) => `“${e.title}”`).join(', ')}. Before doing one of these here, read it — it is how this site does it.`);
+    if (named.length) {
+      // Named: the workflows nearest the request (a way the site must be worked — the model should know one is there);
+      // the rest, and the rules about one page or form, counted. 200 names were 7,600 characters with every call.
+      const score = new Map(scored.map((s) => [s.e, s.score]));
+      const flows = named.filter((e) => e.kind === 'workflow').sort((a, b) => (score.get(b) ?? 0) - (score.get(a) ?? 0));
+      const shown = named.length <= 25 ? named : flows.slice(0, 25);
+      const rest = named.length - shown.length;
+      more.push(
+        `More knowledge for this site (call site_knowledge with a topic to read one): ${shown.map((e) => `“${e.title}”`).join(', ')}${rest ? `, and ${rest} more about single pages and forms (call site_knowledge with the page's or form's name)` : ''}. Before doing one of these here, read it — it is how this site does it.`,
+      );
+    }
     if (formRules.length)
       more.push(`What each form's buttons do and what its fields take: ${formRules.length} rules, one per form — before saving a form here, call site_knowledge with the form's name (as its pop-up title shows it, e.g. “Edit practice member”).`);
     lines.push('', ...more);
