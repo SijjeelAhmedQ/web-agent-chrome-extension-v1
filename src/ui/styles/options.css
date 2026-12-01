@@ -56,14 +56,14 @@ body {
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--border-subtle) transparent;
-  margin-right: -6px;
-  padding-right: 6px;
   display: flex;
   flex-direction: column;
   gap: 18px;
 }
 
 .nav-group {
+  /* Keeps its height: on a short window the list scrolls instead of the groups being squeezed over each other. */
+  flex: none;
   display: flex;
   flex-direction: column;
   gap: 1px;
