@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useStore } from 'react-redux';
 import { CrawlRun, type CrawlAnswer, type CrawlState, type OtherSite } from '@/agent/crawler/crawlRun';
-import { hostOf, mergeIntoBase, newKnowledgeBase, type ProposedEntry } from '@/agent/crawler/merge';
+import { hostOf, mergeIntoBase, newKnowledgeBase, withHints, type ProposedEntry } from '@/agent/crawler/merge';
 import { deleteSavedCrawl, type SavedCrawl } from '@/agent/crawler/savedCrawl';
 import { crawlerSettings } from '@/shared/constants/defaults';
 import type { CrawlerSettings, KnowledgeBase } from '@/shared/types/config';
@@ -69,7 +69,9 @@ export function useCrawler(tab: ActiveTab) {
     const base = baseRef.current!.kb;
     // “Start fresh”: the old entries go only when the user saves — until then they stay, in case the crawl is dropped.
     const from = final && modeRef.current === 'replace' ? { ...base, entries: [], neverClick: [], pages: [] } : base;
-    return mergeIntoBase(from, s.proposals.filter((p) => p.selected), s.neverClick, s.pages);
+    const out = mergeIntoBase(from, s.proposals.filter((p) => p.selected), s.neverClick, s.pages);
+    // What the crawl's model worked out where the code got stuck: kept for the next crawl (never sent to the chat agent).
+    return { ...out, kb: withHints(out.kb, s.hints ?? []) };
   }, []);
 
   /** Saves what is learned so far into the knowledge base (and, the first time, makes the site and its agent). */
@@ -80,7 +82,7 @@ export function useCrawler(tab: ActiveTab) {
     if (!run || !baseRef.current || !auto.on) return;
     const s = run.snapshot;
     if (!s.proposals.length || s.phase === 'cancelled' || s.phase === 'failed') return;
-    const sig = `${s.proposals.length}|${s.proposals.reduce((n, p) => n + p.content.length + (p.selected ? 1 : 0) + p.title.length, 0)}|${s.neverClick.length}|${s.pages.length}`;
+    const sig = `${s.proposals.length}|${s.proposals.reduce((n, p) => n + p.content.length + (p.selected ? 1 : 0) + p.title.length, 0)}|${s.neverClick.length}|${s.pages.length}|${s.hints?.length ?? 0}`;
     if (sig === auto.last) return;
     auto.last = sig;
     const { kb } = merged(s, false);

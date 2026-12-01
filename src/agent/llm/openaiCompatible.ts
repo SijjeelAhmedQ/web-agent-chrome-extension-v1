@@ -8,7 +8,7 @@ import type { ChatMessage, ChatRequest, ChatResponse, LlmClient, ToolCall, Usage
 
 interface OpenAIMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
-  content: string | null | { type: 'text'; text: string; cache_control?: { type: 'ephemeral' } }[];
+  content: string | null | ({ type: 'text'; text: string; cache_control?: { type: 'ephemeral' } } | { type: 'image_url'; image_url: { url: string } })[];
   tool_calls?: { id: string; type: 'function'; function: { name: string; arguments: string } }[];
   tool_call_id?: string;
   name?: string;
@@ -76,6 +76,8 @@ function toWire(messages: ChatMessage[], cacheSystem = false, cacheMarked = fals
       default:
         // A message that stays the same through the task (its knowledge): marked too. With only the system prompt and
         // the end marked, an earlier page put in short (it went) left nothing after the system prompt to read cached.
+        if (m.role === 'user' && m.images?.length)
+          return { role: 'user', content: [{ type: 'text', text: m.content }, ...m.images.map((data) => ({ type: 'image_url' as const, image_url: { url: `data:image/jpeg;base64,${data}` } }))] };
         if (cacheMarked && m.role === 'user' && m.cache) return { role: 'user', content: [{ type: 'text', text: m.content, cache_control: { type: 'ephemeral' } }] };
         return { role: m.role, content: m.content };
     }

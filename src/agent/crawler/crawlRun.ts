@@ -2,7 +2,7 @@ import { BrowserController, PageError } from '@/extension/browser/controller';
 import { describeCall } from '@/extension/browser/netWatch';
 import { crawlerSettings } from '@/shared/constants/defaults';
 import { recordCall } from '@/shared/storage/costLedger';
-import type { AgentConfig, AppConfig, CrawledPage, CrawlerSettings, KnowledgeBase, ProviderConfig } from '@/shared/types/config';
+import type { AgentConfig, AppConfig, CrawledPage, CrawlerSettings, CrawlHint, KnowledgeBase, ProviderConfig } from '@/shared/types/config';
 import type { ClickResult } from '@/extension/messaging/protocol';
 import type { DialogInfo, ElementInfo, PageSnapshot } from '@/shared/types/page';
 import { sleep, uid } from '@/shared/utils';
@@ -11,6 +11,7 @@ import type { LlmClient } from '../llm/types';
 import { contextWindowOf, resolveProvider } from '../runtime/agentRun';
 import { meteredClient } from '../runtime/costLog';
 import { saveCrawl, type SavedCrawl } from './savedCrawl';
+import { modelHelp, viewLine, type HelpPage, type HelpStep } from './modelHelp';
 import { addProposals, hostOf, type ProposedEntry } from './merge';
 import { budgetFor, pagePrompt, parseWritten, sitePrompt, type PageCapture } from './prompts';
 import { controlNames, dangerOf, fullAccessDanger, isTestContact, mentionsProtected, mergedControls, dummyFor, exampleIn, fieldFormat, formName, isSameScreen, sampleValue, SENDS } from './risk';
@@ -77,6 +78,8 @@ export interface CrawlState {
   /** Minutes spent exploring (time it waited for the user not counted), and the limit (0: none). */
   minutes: number;
   timeLimit: number;
+  /** What the model worked out where the code got stuck (kept with the knowledge base for the next crawl). */
+  hints?: CrawlHint[];
   /** What was seen and clicked, and what was left and why — so nothing is left without saying (at the end). */
   coverage?: CrawlCoverage;
 }
@@ -878,6 +881,9 @@ export class CrawlRun {
     this.screens.add(screenSignature(snap));
     this.recordPage(capture);
     await this.collectLinks(url, snap.title);
+    // Nothing here the code can read (a canvas, a frame, a picture): the model looks at a screenshot.
+    this.helpUsed = 0;
+    if (await this.unreadable(snap)) await this.helpLook(capture, url, snap.title);
     // Then its fields, top to bottom: each one is scrolled to and filled where it is.
     this.pageIds = new Set(snap.elements.map((e) => e.id));
     // Not its search and filter boxes: many sites keep what is typed there, and a list filtered by a test value shows
@@ -2236,6 +2242,10 @@ export class CrawlRun {
     const lines = (d: DialogInfo | undefined) => new Set((d?.fullText ?? d?.text ?? '').split('\n').map((l) => l.trim()).filter(Boolean));
     let had = lines(top);
     const story: string[] = [];
+    // What the model worked out on an earlier crawl, where the code got stuck on this form: done first, by the code.
+    const used = await this.useHints(top);
+    if (used.length) story.push(`did what was learned on an earlier crawl: ${used.join('; ')}`);
+    let saved = false;
     const tries = new Map<number, number>();
     for (let attempt = 1; attempt <= 5; attempt++) {
       this.set({ doing: attempt === 1 ? `Saving “${top.title}” with test values to see what it requires` : `Saving “${top.title}” again (try ${attempt}) after fixing what it said` });
@@ -2252,6 +2262,7 @@ export class CrawlRun {
       const still = dialogs.find((d) => d.title === top.title);
       if (!still) {
         story.push(attempt === 1 ? 'it closed — saved (test record added)' : `try ${attempt}: it closed — saved (test record added)`);
+        saved = true;
         break;
       }
       // A question over the form (“Possible duplicate practice member — check before continuing”): read, and its
@@ -2272,13 +2283,17 @@ export class CrawlRun {
         const after = await this.browser.send({ kind: 'dialogs', waitMs: 400 }).catch(() => ({ dialogs: [] as DialogInfo[] }));
         const open = after.dialogs.some((d) => d.title === top.title);
         story.push(`${attempt === 1 ? '' : `try ${attempt}: `}it asked “${asks.title}” (${text}); pressing “${labelOf(go)}” ${open ? 'went back to the form' : 'saved it — the form closed (test record added)'}`);
-        if (!open) break;
+        if (!open) {
+          saved = true;
+          break;
+        }
         continue;
       }
       // The server took it and the form stays open (“Save & Add More”: saved, and empty again for the next).
       const wrote = calls.filter((c) => c.ok && /^(POST|PUT|PATCH)$/i.test(c.method));
       if (wrote.length && !refusals.length) {
         story.push(`${attempt === 1 ? '' : `try ${attempt}: `}saved — the server took it (${wrote.map((c) => `${c.method} ${c.url}`).join(', ')}) and the form stays open`);
+        saved = true;
         break;
       }
       // Why it was refused: the fields' own errors, the form's message, a notification.
@@ -2365,7 +2380,227 @@ export class CrawlRun {
       const again = await this.read().catch(() => null);
       button = (chosen && again?.elements.find((e) => inPopup(e) && e.role === 'button' && e.name.trim() === chosen.name.trim())) || saveButton(again) || button;
     }
+    // The code got stuck (the form still open, nothing more it could fix): the model looks and acts, a few steps.
+    if (!saved && !this.abort.signal.aborted) {
+      const helped = await this.helpSave(top, button, capture, story.join('. '));
+      if (helped) story.push(helped);
+    }
     return `Saving “${top.title}” with test values (“${button.name}”): ${story.join('. ')}.`;
+  }
+
+  /** Model steps used on the page being read: at most HELP_STEPS a page (the user's cap). */
+  private helpUsed = 0;
+
+  /** The model may still help here: there is one, the page has steps left, and the spending limit isn't reached. */
+  private mayHelp(): boolean {
+    return !!this.client && this.helpUsed < HELP_STEPS && !(this.s.spendLimit > 0 && this.state.spent >= this.spendCap);
+  }
+
+  /** Hints for this form: kept with the knowledge base from earlier crawls, and this crawl's own. */
+  private hintsFor(form: string): CrawlHint[] {
+    const f = form.trim().toLowerCase();
+    return [...(this.o.existing?.crawlHints ?? []), ...(this.state.hints ?? [])].filter((h) => h.where.trim().toLowerCase() === f);
+  }
+
+  /** What the model did on an earlier crawl to get this form saved, done again by the code — no model call. */
+  private async useHints(top: DialogInfo): Promise<string[]> {
+    const hints = this.hintsFor(top.title);
+    if (!hints.length) return [];
+    const done: string[] = [];
+    for (const h of hints) {
+      const snap = await this.read().catch(() => null);
+      const el = (snap?.elements ?? []).find((e) => popupHas(top, e) && !e.disabled && (labelOf(e) || e.label || '').trim().toLowerCase() === h.control.trim().toLowerCase());
+      if (!el) continue;
+      const hl = this.o.config.settings.highlightActions;
+      if (h.action === 'click') {
+        if (this.dangerHere(el, `${top.title} ${top.fullText ?? ''}`, top.title)) continue;
+        await this.browser.send({ kind: 'click', id: el.id, highlight: hl }).catch(() => undefined);
+        done.push(`pressed “${h.control}”`);
+      } else if (h.action === 'select' && h.value) {
+        const r = await this.browser.send({ kind: 'select', id: el.id, option: h.value, highlight: hl }).catch(() => null);
+        if (r?.selected) done.push(`“${h.control}” → ${r.selected}`);
+      } else if (h.action === 'type' && h.value) {
+        this.typed.add(h.value.trim());
+        await this.browser.send({ kind: 'type', id: el.id, text: h.value, clear: true, highlight: hl }).catch(() => undefined);
+        done.push(`“${h.control}” → ${h.value}`);
+      }
+      await sleep(250, this.abort.signal);
+    }
+    return done;
+  }
+
+  /** A typed value that is someone's e-mail or phone, not the test ones: refused (sends go to test contacts only). */
+  private realContactIn(text: string): string | null {
+    const found = text.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+|\+?\d[\d ]{6,}\d/g) ?? [];
+    return found.find((c) => !isTestContact(c, this.s)) ?? null;
+  }
+
+  /**
+   * The code couldn't get a form saved: the model looks at the form (its fields, errors, a question over it) and acts,
+   * through the code's guard. What it did to get it saved is kept, so the next crawl's code does it without the model.
+   */
+  private async helpSave(top: DialogInfo, button: ElementInfo, capture: PageCapture, story: string): Promise<string | null> {
+    if (!this.mayHelp()) return null;
+    this.set({ doing: `Stuck saving “${top.title}” — the model takes a look` });
+    this.log(`The code couldn't get “${top.title}” saved — the model takes a look (${HELP_STEPS - this.helpUsed} steps at most).`);
+    const hl = this.o.config.settings.highlightActions;
+    const where = `${top.title} ${top.fullText ?? top.text ?? ''}`;
+    let serverTook = false;
+    const page: HelpPage = {
+      look: async () => {
+        const snap = await this.read().catch(() => null);
+        const { dialogs } = await this.browser.send({ kind: 'dialogs', waitMs: 200 }).catch(() => ({ dialogs: [] as DialogInfo[] }));
+        const form = dialogs.find((d) => d.title === top.title);
+        const over = dialogs.filter((d) => d.onTop && d.title !== top.title);
+        const els = (snap?.elements ?? []).filter((e) => popupHas(top, e) || over.some((d) => popupHas(d, e))).slice(0, 90);
+        const errs = await this.browser.send({ kind: 'formErrors', scope: top.title }).catch(() => ({ fields: [], messages: [] as string[] }));
+        const errors = [...errs.fields.map((f) => `“${f.label || 'a field'}”: ${f.error}`), ...errs.messages].slice(0, 10);
+        const text = [
+          `Pop-up form “${top.title}”: ${(form?.fullText ?? form?.text ?? '').replace(/\s+/g, ' ').slice(0, 1200)}`,
+          ...over.map((d) => `Over it, “${d.title}”: ${(d.fullText ?? d.text ?? '').replace(/\s+/g, ' ').slice(0, 400)}`),
+          errors.length ? `Errors: ${errors.join(' | ')}` : '',
+          'Controls:',
+          ...els.map(viewLine),
+        ].filter(Boolean);
+        return { text: text.join('\n'), elements: els };
+      },
+      refuse: (a, el) => {
+        if (a.kind === 'click_at') return 'no clicking by position on a form';
+        if (a.kind === 'key') return null;
+        if (!el) return 'not a control of this form';
+        if (a.kind === 'type') {
+          const real = this.realContactIn(a.text);
+          return real ? `“${real}” looks like a real person's contact — use the test e-mail ${this.s.email} or phone ${this.s.phone}` : null;
+        }
+        if (a.kind === 'select') return null;
+        // Its save: the code chose to press it already.
+        if (el.id === button.id || labelOf(el).trim() === labelOf(button).trim()) return null;
+        return this.dangerHere(el, where, top.title);
+      },
+      act: async (a, el) => {
+        if (a.kind === 'click') await this.browser.send({ kind: 'click', id: el!.id, highlight: hl });
+        else if (a.kind === 'type') {
+          this.typed.add(a.text.trim());
+          await this.browser.send({ kind: 'type', id: el!.id, text: a.text, clear: true, highlight: hl });
+        } else if (a.kind === 'select') {
+          const r = await this.browser.send({ kind: 'select', id: el!.id, option: a.option, highlight: hl });
+          if (!r?.selected) return `“${a.option}” is not one of its options.`;
+        } else if (a.kind === 'key') await this.browser.send({ kind: 'key', key: a.key, ...(el ? { id: el.id } : {}) });
+        const settled = await this.browser.send({ kind: 'settle', quietMs: 500, timeoutMs: 5000 }).catch(() => null);
+        const calls = await this.browser.apiCallsSince().catch(() => []);
+        this.noteApi(capture, calls.map(describeCall), `saving “${top.title}” (the model)`);
+        if (calls.some((c) => c.ok && /^(POST|PUT|PATCH)$/i.test(c.method)) && !calls.some((c) => !c.ok)) serverTook = true;
+        const said = [...(settled?.effect?.added ?? []).map((t) => t.trim()).filter((t) => t && t.length < 200), ...calls.filter((c) => !c.ok).map((c) => `the server: ${c.answer}`)].slice(0, 6);
+        return said.length ? `Done. It showed: ${said.join(' | ')}` : 'Done.';
+      },
+      reached: async () => {
+        if (serverTook) return true;
+        const { dialogs } = await this.browser.send({ kind: 'dialogs', waitMs: 300 }).catch(() => ({ dialogs: [] as DialogInfo[] }));
+        return !dialogs.some((d) => d.title === top.title);
+      },
+    };
+    const goal = `Get the pop-up form “${top.title}” saved with test values. The crawler pressed “${labelOf(button)}” but it did not save — ${story.slice(0, 900)}. Fix what the form asks for (its errors, required fields, the examples it gives), then press “${labelOf(button)}” again. Test e-mail ${this.s.email}, test phone ${this.s.phone}.`;
+    const r = await modelHelp({ client: this.client!, model: this.model, goal, page, maxSteps: HELP_STEPS - this.helpUsed, signal: this.abort.signal, purpose: 'Crawl: a form the code could not save' });
+    this.helpUsed += r.calls;
+    const did = r.steps.filter((s) => !s.refused).map((s) => describeStep(s));
+    if (r.reached) {
+      // Kept: the next crawl's code does these itself (not its save — the code presses that anyway).
+      const now = Date.now();
+      const hints: CrawlHint[] = [];
+      for (const s of r.steps) {
+        if (s.refused || !s.el) continue;
+        const control = (labelOf(s.el) || s.el.label || '').trim();
+        if (!control) continue;
+        if (s.action.kind === 'type') hints.push({ where: top.title, control, action: 'type', value: s.action.text, at: now });
+        else if (s.action.kind === 'select') hints.push({ where: top.title, control, action: 'select', value: s.action.option, at: now });
+        else if (s.action.kind === 'click' && s.el.id !== button.id && control !== labelOf(button).trim()) hints.push({ where: top.title, control, action: 'click', at: now });
+      }
+      if (hints.length) this.set({ hints: [...(this.state.hints ?? []), ...hints] });
+      this.log(`The model got “${top.title}” saved${hints.length ? ` — kept for next time (${hints.length})` : ''}.`, 'ok');
+      return `the code got stuck; the model got it saved: ${did.join('; ') || 'pressed it again'}${r.note ? ` (${r.note})` : ''}`;
+    }
+    this.log(`The model couldn't get “${top.title}” saved${r.note ? `: ${r.note}` : ''}.`, 'warn');
+    return `the code got stuck; the model tried${did.length ? ` (${did.join('; ')})` : ''} but it did not save${r.note ? ` — ${r.note}` : ''}`;
+  }
+
+  /**
+   * A page with nothing the code can read (drawn on a canvas, in a frame it can't reach, an image): the model looks at
+   * a screenshot and may open things on it; what it found goes into the page's knowledge.
+   */
+  private async helpLook(capture: PageCapture, url: string, title: string): Promise<void> {
+    if (!this.mayHelp()) return;
+    const first = await this.browser.screenshot();
+    if (!first) return;
+    this.set({ doing: `Nothing on ${pathOf(url)} the code can read — the model looks at a screenshot` });
+    this.log(`Nothing on ${pathOf(url)} the code can read — the model looks at a screenshot (${HELP_STEPS - this.helpUsed} steps at most).`);
+    let shot: { data: string; scale: number } | null = first;
+    const page: HelpPage = {
+      look: async () => {
+        shot ??= await this.browser.screenshot();
+        const snap = await this.read().catch(() => null);
+        const els = (snap?.elements ?? []).filter((e) => !this.siteWide(labelOf(e))).slice(0, 40);
+        const text = [`Page “${snap?.title || title}” (${pathOf(url)}). The crawler's code reads almost nothing here — it may be drawn on a canvas or in a frame. The screenshot shows it.`, els.length ? 'Controls it can read:' : '', ...els.map(viewLine)].filter(Boolean).join('\n');
+        const image = shot?.data ?? null;
+        shot = null;
+        return { text, elements: els, image };
+      },
+      refuse: (a, el) => {
+        if (a.kind === 'type' || a.kind === 'select') return 'only looking and opening things here — no typing';
+        if (a.kind === 'key') return null;
+        const name = a.kind === 'click_at' ? a.label : labelOf(el!);
+        return this.dangerHere({ ...(el ?? { id: -1, tag: 'button', inViewport: true }), role: el?.role ?? 'button', name } as ElementInfo, url, title);
+      },
+      act: async (a, el) => {
+        const scale = first.scale;
+        if (a.kind === 'click_at') await this.browser.realClick(Math.round(a.x * scale), Math.round(a.y * scale), false);
+        else if (a.kind === 'click') await this.browser.send({ kind: 'click', id: el!.id, highlight: this.o.config.settings.highlightActions });
+        else if (a.kind === 'key') await this.browser.send({ kind: 'key', key: a.key });
+        const settled = await this.browser.send({ kind: 'settle', quietMs: 500, timeoutMs: 5000 }).catch(() => null);
+        const now = normalizeUrl((await this.browser.currentTab()).url ?? '') ?? url;
+        if (now !== url) {
+          // It went to another page: queued like a link, and back here.
+          if (sameSite(now, this.state.host)) this.enqueue({ url: now, from: { url, title, via: a.kind === 'click_at' ? a.label : labelOf(el!) } });
+          await this.browser.navigate(url, this.abort.signal).catch(() => undefined);
+          return `It opened another page (${pathOf(now)}) — noted; back on this one.`;
+        }
+        const added = (settled?.effect?.added ?? []).map((t) => t.trim()).filter((t) => t && t.length < 200).slice(0, 6);
+        return added.length ? `Done. It showed: ${added.join(' | ')}` : 'Done.';
+      },
+      reached: async () => false,
+    };
+    const goal = 'Find out what this page is for and what its controls do. You may click to open things (menus, tabs, panels) — never to change or delete data. Then call finish: what the page shows, and each control you saw and what it does.';
+    const r = await modelHelp({ client: this.client!, model: this.model, goal, page, maxSteps: HELP_STEPS - this.helpUsed, signal: this.abort.signal, purpose: 'Crawl: a page the code could not read' });
+    this.helpUsed += r.calls;
+    for (const s of r.steps) if (!s.refused) capture.clicks.push(`${describeStep(s)} (the model, from a screenshot): ${s.result}`);
+    if (r.note) capture.text = `${capture.text}\n\nSeen on a screenshot (the code could read almost nothing here): ${r.note}`;
+    this.log(r.note ? `The model described ${pathOf(url)} from a screenshot.` : `The model could not make out ${pathOf(url)}${r.ended === 'error' ? ' (does this model read pictures?)' : ''}.`, r.note ? 'ok' : 'warn');
+  }
+
+  /**
+   * The page's own part shows (almost) nothing the code can read: no controls of its own besides the site's menus and
+   * little text — or a big canvas or frame fills it with few controls. Then (and only then) a screenshot is worth it.
+   */
+  private async unreadable(snap: PageSnapshot): Promise<boolean> {
+    const own = snap.elements.filter((e) => !this.siteWide(labelOf(e)) && (CLICKABLE.has(e.role) || !NOT_A_FIELD.has(e.role)));
+    const frameChars = snap.elements.filter((e) => this.siteWide(labelOf(e))).reduce((n, e) => n + labelOf(e).length + 1, 0);
+    const ownText = Math.max(0, (snap.text ?? '').trim().length - frameChars);
+    if (own.length < 2 && ownText < 300) return true;
+    if (own.length >= 5) return false;
+    // A big canvas or frame (a drawn app, a chart board, another site inside): 300×200 px or more and an eighth of the
+    // screen — a quarter missed an 800×420 board on a wide screen.
+    const tab = await this.browser.currentTab().catch(() => null);
+    if (!tab?.id) return false;
+    const res = await chrome.scripting
+      .executeScript({
+        target: { tabId: tab.id },
+        func: () =>
+          Array.from(document.querySelectorAll('canvas, iframe, embed, object')).some((el) => {
+            const r = el.getBoundingClientRect();
+            return r.width >= 300 && r.height >= 200 && r.width * r.height >= innerWidth * innerHeight * 0.12 && getComputedStyle(el).visibility !== 'hidden';
+          }),
+      })
+      .catch(() => []);
+    return res[0]?.result === true;
   }
 
   /** One field fixed the way the form's error asks; returns what it holds now ('' when nothing could be done). */
@@ -2695,6 +2930,7 @@ export class CrawlRun {
       id: s.id, host: s.host, siteName: s.siteName, startUrl: s.startUrl, model: s.model,
       phase: s.phase, pagesDone: s.pagesDone, captures: s.captures, pages: s.pages, proposals: s.proposals,
       neverClick: s.neverClick, otherSites: s.otherSites, spent: s.spent, startedAt: s.startedAt,
+      hints: s.hints ?? [],
       written: [...this.written], notes: this.notes, savedAt: Date.now(),
       ...(s.phase === 'exploring' || s.phase === 'paused' ? { explore: this.exploreState() } : {}),
       base: this.o.base ?? null,
@@ -2719,6 +2955,7 @@ export class CrawlRun {
       id: saved.id, host: saved.host, siteName: saved.siteName, startUrl: saved.startUrl, model: saved.model,
       pagesDone: saved.pagesDone, captures: saved.captures, pages: saved.pages, proposals: saved.proposals,
       neverClick: saved.neverClick, otherSites: saved.otherSites ?? [], spent: saved.spent ?? 0, startedAt: saved.startedAt,
+      hints: saved.hints ?? [],
       phase: review ? 'review' : 'explored', prompts: [], current: null,
       writing: { done: this.written.size, total: saved.captures.length },
       doing: review ? 'Review what was learned, then save.' : `Opened again: ${saved.pagesDone} pages read${this.written.size ? `, ${this.written.size} written` : ''}. Write the knowledge base when ready.`,
@@ -2751,6 +2988,7 @@ export class CrawlRun {
       id: saved.id, host: saved.host, siteName: saved.siteName, startUrl: saved.startUrl, model: saved.model,
       pagesDone: Math.max(0, saved.pagesDone - (saved.pages.length - pages.length)), captures: saved.captures, pages, proposals: saved.proposals,
       neverClick: saved.neverClick, otherSites: saved.otherSites ?? [], spent: saved.spent ?? 0, startedAt: saved.startedAt,
+      hints: saved.hints ?? [],
       prompts: [], current: null, phase: 'paused',
       writing: { done: this.written.size, total: saved.captures.length },
     });
@@ -2884,3 +3122,23 @@ function pathOf(url: string): string {
 }
 
 const withScheme = (s: string) => (/^[a-z]+:\/\//i.test(s) ? s : `https://${s}`);
+
+/** Most model calls on one page, where the code got stuck (the user's cap): then the page is left, and the log says so. */
+const HELP_STEPS = 8;
+
+/** A step the model took, in a line. */
+function describeStep(s: HelpStep): string {
+  const name = s.el ? `“${labelOf(s.el) || s.el.label || s.el.role}”` : '';
+  switch (s.action.kind) {
+    case 'click':
+      return `pressed ${name}`;
+    case 'type':
+      return `${name} → ${s.action.text}`;
+    case 'select':
+      return `${name} → ${s.action.option}`;
+    case 'key':
+      return `pressed the ${s.action.key} key`;
+    case 'click_at':
+      return `clicked “${s.action.label}”`;
+  }
+}

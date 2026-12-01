@@ -16,7 +16,8 @@ export interface ToolCall {
 export type ChatMessage =
   | { role: 'system'; content: string }
   /** `cache`: a mark for the server's prompt cache here (Claude) — a message that stays the same through the task. */
-  | { role: 'user'; content: string; cache?: boolean }
+  /** `images`: screenshots (base64 JPEG, no data: prefix) the model looks at with the text — only where text isn't enough. */
+  | { role: 'user'; content: string; cache?: boolean; images?: string[] }
   | { role: 'assistant'; content: string; toolCalls?: ToolCall[]; reasoning?: unknown; reasoningBy?: string }
   | { role: 'tool'; content: string; toolCallId: string; toolName: string };
 

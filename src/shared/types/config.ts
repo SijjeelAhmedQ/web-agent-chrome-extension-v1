@@ -250,9 +250,25 @@ export interface KnowledgeBase {
   neverClick: string[];
   /** The pages the crawls visited. */
   pages: CrawledPage[];
+  /** What the crawl's model worked out where the crawler's code got stuck: the next crawl's code does it itself. */
+  crawlHints?: CrawlHint[];
   lastCrawlAt?: number;
   createdAt: number;
   updatedAt: number;
+}
+
+/**
+ * One thing the crawl's model did to get a form saved (a value a field takes, a control to press first) — kept with
+ * the site's knowledge base, used by the next crawl's code without the model. Never sent to the chat agent.
+ */
+export interface CrawlHint {
+  /** The form (a pop-up's title) it is about. */
+  where: string;
+  /** The field's or the control's label. */
+  control: string;
+  action: 'type' | 'select' | 'click';
+  value?: string;
+  at: number;
 }
 
 /** How the Knowledge Gather Agent explores a site. */

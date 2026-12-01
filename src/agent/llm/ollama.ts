@@ -12,6 +12,7 @@ interface OllamaMessage {
   content: string;
   tool_calls?: { function: { name: string; arguments: Record<string, unknown> } }[];
   tool_name?: string;
+  images?: string[];
 }
 
 interface OllamaResponse {
@@ -32,6 +33,7 @@ function toWire(messages: ChatMessage[]): OllamaMessage[] {
       };
     }
     if (m.role === 'tool') return { role: 'tool', content: m.content, tool_name: m.toolName };
+    if (m.role === 'user' && m.images?.length) return { role: 'user', content: m.content, images: m.images };
     return { role: m.role, content: m.content };
   });
 }

@@ -1,4 +1,4 @@
-import type { AppConfig, CrawledPage, KnowledgeBase, KnowledgeEntry, KnowledgeKind } from '@/shared/types/config';
+import type { AppConfig, CrawledPage, CrawlHint, KnowledgeBase, KnowledgeEntry, KnowledgeKind } from '@/shared/types/config';
 import { matchesSite, uid } from '@/shared/utils';
 
 /**
@@ -92,6 +92,18 @@ export function addProposals(list: ProposedEntry[], incoming: Omit<ProposedEntry
  * Saves what the user ticked: an entry with the same kind and title gets the new text (it keeps its id and its
  * on/off), new ones are added, and every other entry stays as it was. Never-click names and pages are added.
  */
+/** The crawl's hints joined to the base's: one per form, control and action, the newest kept; at most 300. */
+export function withHints(kb: KnowledgeBase, hints: CrawlHint[]): KnowledgeBase {
+  if (!hints.length) return kb;
+  const key = (h: CrawlHint) => `${h.where.trim().toLowerCase()}|${h.control.trim().toLowerCase()}|${h.action}`;
+  const all = new Map<string, CrawlHint>();
+  for (const h of [...(kb.crawlHints ?? []), ...hints]) {
+    const had = all.get(key(h));
+    if (!had || had.at <= h.at) all.set(key(h), h);
+  }
+  return { ...kb, crawlHints: [...all.values()].sort((a, b) => a.at - b.at).slice(-300) };
+}
+
 export function mergeIntoBase(
   kb: KnowledgeBase,
   chosen: ProposedEntry[],

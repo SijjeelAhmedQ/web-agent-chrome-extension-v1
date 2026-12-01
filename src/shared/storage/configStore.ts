@@ -183,6 +183,7 @@ export function normalizeKnowledgeBase(raw: Partial<KnowledgeBase>): KnowledgeBa
     entries: Array.isArray(raw.entries) ? withoutDuplicates(raw.entries.map((k) => ({ ...k, enabled: k.enabled ?? true }))) : [],
     neverClick: Array.isArray(raw.neverClick) ? raw.neverClick : [],
     pages: Array.isArray(raw.pages) ? raw.pages : [],
+    ...(Array.isArray(raw.crawlHints) && raw.crawlHints.length ? { crawlHints: raw.crawlHints } : {}),
     ...(raw.lastCrawlAt ? { lastCrawlAt: raw.lastCrawlAt } : {}),
     createdAt: raw.createdAt ?? now,
     updatedAt: raw.updatedAt ?? now,

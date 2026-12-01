@@ -6,6 +6,7 @@ import type { ChatMessage, ChatRequest, ChatResponse, LlmClient } from './types'
 
 type Block =
   | { type: 'text'; text: string }
+  | { type: 'image'; source: { type: 'base64'; media_type: 'image/jpeg'; data: string } }
   | { type: 'tool_use'; id: string; name: string; input: Record<string, unknown> }
   | { type: 'tool_result'; tool_use_id: string; content: string }
   | { type: 'thinking'; thinking: string; signature: string }
@@ -34,7 +35,7 @@ function toWire(messages: ChatMessage[]): { system: string; messages: WireMessag
   };
   for (const m of messages) {
     if (m.role === 'system') continue;
-    if (m.role === 'user') push('user', [{ type: 'text', text: m.content || ' ' }]);
+    if (m.role === 'user') push('user', [...(m.images ?? []).map((data) => ({ type: 'image' as const, source: { type: 'base64' as const, media_type: 'image/jpeg' as const, data } })), { type: 'text', text: m.content || ' ' }]);
     else if (m.role === 'tool') push('user', [{ type: 'tool_result', tool_use_id: m.toolCallId, content: m.content }]);
     else {
       // Its thinking first, as it came: Claude refuses a tool turn whose thinking was dropped.

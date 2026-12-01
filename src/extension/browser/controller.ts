@@ -402,6 +402,30 @@ export class BrowserController {
   }
 
   /**
+   * What the tab shows, as a small JPEG (base64, at most `maxWidth` wide — about 800 tokens for a model), and how many
+   * CSS pixels of the page one pixel of it is (to click a point the model names). Null when it can't be taken.
+   */
+  async screenshot(maxWidth = 1024): Promise<{ data: string; scale: number } | null> {
+    try {
+      const tab = await this.currentTab();
+      if (!tab.active) return null;
+      const url = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 70 });
+      const [{ result: cssWidth } = { result: 0 }] = await chrome.scripting.executeScript({ target: { tabId: tab.id! }, func: () => innerWidth });
+      const bitmap = await createImageBitmap(await (await fetch(url)).blob());
+      const ratio = Math.min(1, maxWidth / bitmap.width);
+      const canvas = new OffscreenCanvas(Math.round(bitmap.width * ratio), Math.round(bitmap.height * ratio));
+      canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.7 });
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      let bin = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      return { data: btoa(bin), scale: (Number(cssWidth) || canvas.width) / canvas.width };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
    * The tab shown at each screen size in turn (Chrome's device emulation, as DevTools' device toolbar does): the
    * page's layout faults there and a screenshot. The tab is put back to its own size after, whatever happens.
    */

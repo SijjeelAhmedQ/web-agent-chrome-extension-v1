@@ -6,7 +6,7 @@ import type { CrawlState, ExploreState } from './crawlRun';
  * A crawl kept in the browser's storage while it runs, so nothing read or written is lost when the side panel
  * closes or the extension reloads: one per site (its latest), until its knowledge is saved or the user discards it.
  */
-export type SavedCrawl = Pick<CrawlState, 'id' | 'host' | 'siteName' | 'startUrl' | 'model' | 'phase' | 'pagesDone' | 'captures' | 'pages' | 'proposals' | 'neverClick' | 'otherSites' | 'spent' | 'startedAt'> & {
+export type SavedCrawl = Pick<CrawlState, 'id' | 'host' | 'siteName' | 'startUrl' | 'model' | 'phase' | 'pagesDone' | 'captures' | 'pages' | 'proposals' | 'neverClick' | 'otherSites' | 'spent' | 'startedAt' | 'hints'> & {
   /** Pages already written up (url | title), so writing goes on with the rest. */
   written: string[];
   /** Notes for the site's rules (a session that ended…). */
