@@ -67,9 +67,100 @@ async function all(): Promise<Recipe[]> {
   return (await getItem<Recipe[]>(RECIPES_KEY).catch(() => undefined)) ?? [];
 }
 
+/** The words of a request as said (punctuation at their edges off): values keep their case. */
+const saidWords = (s: string) =>
+  s
+    .replace(/[“”"]/g, '')
+    .split(/\s+/)
+    .map((w) => w.replace(/^[([]+|[.,;:!?)\]]+$/g, ''))
+    .filter(Boolean);
+/** The words of a request, as matched. */
+const wordsOf = (s: string) => saidWords(s).map((w) => w.toLowerCase());
+
+/**
+ * The request as a pattern: the values its steps typed or chose (a name, a phone, a date) that the request says are
+ * slots; the rest must be said the same. Only typed and chosen values — never a button's name (“…and save” must not
+ * match “…and delete”). Null when no value is in the request, or too little of it is left to say what it is.
+ */
+export function templateOf(request: string, steps: RecipeStep[]): { template: string[]; slots: string[] } | null {
+  const words = wordsOf(request);
+  const values = [
+    ...new Set(
+      steps
+        .filter((s) => s.tool === 'type' || s.tool === 'select_option')
+        .map((s) => String(s.tool === 'type' ? (s.args.text ?? '') : (s.args.option ?? '')).trim())
+        .filter((v) => v.length >= 2),
+    ),
+  ].sort((a, b) => b.length - a.length);
+  const template = [...words];
+  const slots: string[] = [];
+  for (const v of values) {
+    const vw = wordsOf(v);
+    for (let i = 0; i + vw.length <= template.length; i++) {
+      if (vw.every((w, k) => template[i + k] === w)) {
+        template.splice(i, vw.length, `{${slots.length}}`);
+        slots.push(v);
+        break;
+      }
+    }
+  }
+  const literal = template.filter((w) => !/^\{\d+\}$/.test(w)).length;
+  // Mostly values, or nothing but a value or two: too general to be the same request.
+  if (!slots.length || literal < 2 || literal < template.length * 0.4) return null;
+  return { template, slots };
+}
+
+/** The new values of a request said the way of `template` (the same words around the slots), or null. */
+export function valuesFor(template: string[], request: string): string[] | null {
+  const words = wordsOf(request);
+  const said = saidWords(request);
+  const values: string[] = [];
+  const match = (ti: number, wi: number): boolean => {
+    if (ti === template.length) return wi === words.length;
+    const slot = /^\{(\d+)\}$/.exec(template[ti]);
+    if (!slot) return words[wi] === template[ti] && match(ti + 1, wi + 1);
+    // A slot takes one word or more — up to where the next fixed word fits.
+    for (let end = wi + 1; end <= words.length; end++) {
+      values[Number(slot[1])] = said.slice(wi, end).join(' ');
+      if (match(ti + 1, end)) return true;
+    }
+    return false;
+  };
+  return match(0, 0) ? values : null;
+}
+
+/** A recipe with its values replaced: what was typed or chosen, and the controls named after them (“Open Jane Doe's profile”). */
+export function withValues(r: Recipe, from: string[], to: string[]): Recipe {
+  const swap = (s: string) => from.reduce((acc, f, i) => (to[i] === undefined ? acc : acc.replace(new RegExp(f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), to[i])), s);
+  return {
+    ...r,
+    steps: r.steps.map((s) => ({
+      ...s,
+      args: Object.fromEntries(Object.entries(s.args).map(([k, v]) => [k, typeof v === 'string' ? swap(v) : v])),
+      ...(s.target ? { target: { ...s.target, name: swap(s.target.name), ...(s.target.context ? { context: swap(s.target.context) } : {}) } } : {}),
+      label: swap(s.label),
+    })),
+  };
+}
+
+/**
+ * The recipe for this request: the same request, or — the same words with other values (“add practice member John Roe”
+ * after “… Jane Doe”) — one whose values are swapped for these. Its `key` stays the original's (its uses and fails).
+ */
 export async function findRecipe(site: string, request: string): Promise<Recipe | null> {
   const key = recipeKey(site, request);
-  return (await all()).find((r) => r.key === key && r.fails < 2) ?? null;
+  const list = (await all()).filter((r) => r.fails < 2);
+  const same = list.find((r) => r.key === key);
+  if (same) return same;
+  const host = site.toLowerCase();
+  for (const r of list) {
+    if (r.site.toLowerCase() !== host) continue;
+    const t = templateOf(r.request, r.steps);
+    if (!t) continue;
+    const values = valuesFor(t.template, request);
+    if (values && values.length === t.slots.length && values.every(Boolean)) return withValues(r, t.slots, values);
+  }
+  return null;
 }
 
 /** Kept (or replaced) after the request was done — the newest first, the oldest dropped past 200. */
