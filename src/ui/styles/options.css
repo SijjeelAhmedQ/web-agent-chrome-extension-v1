@@ -29,6 +29,7 @@ body {
 }
 
 .sidebar-brand {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 11px;
@@ -49,7 +50,14 @@ body {
 
 .sidebar-nav {
   flex: 1;
+  /* Without it a flex child never shrinks below its content: on a short window the lower sections (Users) were cut off. */
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-subtle) transparent;
+  margin-right: -6px;
+  padding-right: 6px;
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -129,6 +137,7 @@ body {
 }
 
 .sidebar-foot {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
