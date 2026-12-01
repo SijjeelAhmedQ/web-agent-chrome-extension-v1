@@ -115,6 +115,8 @@ export async function forgetLocalData(): Promise<void> {
   await removeItem(COST_LEDGER_KEY);
   await removeItem('wa.chat', 'session').catch(() => undefined);
   await removeByPrefix('wa.crawl.');
+  // A request's replay steps may name the account's patients.
+  await removeItem('wa.recipes');
 }
 
 async function deviceId(): Promise<string> {

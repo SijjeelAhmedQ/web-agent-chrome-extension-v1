@@ -142,6 +142,12 @@ export function BehaviorPage() {
             options={SPENDING_LIMITS.map((v) => ({ value: v, label: v ? `$${v.toFixed(2)}` : 'No limit' }))}
           />
         </SettingRow>
+        <SettingRow
+          label="Repeat what worked"
+          description="A request done before on the same site is done again by the same steps, without the model — each still checked, and still asks where it asked. The model only checks the end. Kept in this browser only."
+        >
+          <Switch checked={settings.replaySteps !== false} onChange={(v) => update({ replaySteps: v })} aria-label="Repeat what worked" />
+        </SettingRow>
       </Section>
       <Section title="Approvals" description="Choose per agent when it should ask before acting. Purchases, messages, deletions and form submissions are detected automatically.">
         <FitList label="Agents" estimate={58}>

@@ -437,6 +437,11 @@ export interface Settings {
    */
   maxTaskCost?: number;
   /**
+   * A request done before on the same site is done again by the steps that did it — no model for them, each through
+   * the same checks and approvals; the model only checks the end. Off: the model always works it out.
+   */
+  replaySteps?: boolean;
+  /**
    * The extension's own compaction of the conversation (older page reads made a line). On by default; off only to
    * measure Headroom on its own.
    */

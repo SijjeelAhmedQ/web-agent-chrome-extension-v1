@@ -3,6 +3,7 @@ import type { ForegroundLock } from '@/extension/browser/foreground';
 import { BUILT_IN_TOOL_IDS } from '@/shared/constants/tools';
 import { upsertTask } from '@/shared/storage/historyStore';
 import { recordCall } from '@/shared/storage/costLedger';
+import { findRecipe, findTarget, noteReplay, saveRecipe, targetOf, type Recipe, type RecipeStep } from '@/shared/storage/recipes';
 import type { AgentConfig, AppConfig, PickableModel, ProviderConfig, SiteProfile } from '@/shared/types/config';
 import type { ModelCallRecord, StepRecord, TaskRecord, TaskRoute } from '@/shared/types/history';
 import { clip, matchesSite, siteOf, sleep, uid } from '@/shared/utils';
@@ -133,6 +134,13 @@ export class AgentRun {
   private hereSites: SiteProfile[] = [];
   /** Set when the task must end now, with this answer. */
   private endWith: string | null = null;
+  /** The page actions that worked, in order, and on which controls: kept as the request's replay when it is done. */
+  private trace: RecipeStep[] = [];
+  /** The request may be kept for replay (not a reply to an earlier answer). */
+  private recordable = false;
+  /** A replay was used: its key, and whether it got through. */
+  private replayKey: string | null = null;
+  private replayOk = false;
   private task!: TaskRecord;
   private persistTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -204,7 +212,9 @@ export class AgentRun {
       // Without the model talking to itself (“No further tool call is needed.”) — the user reads what was done.
       const answer = this.withCorrections(cleanAnswer(await this.loop(browser, tab)));
       this.updateTask({ status: 'done', endedAt: Date.now(), result: answer }, true);
+      this.keepForReplay(true);
     } catch (err) {
+      this.keepForReplay(false);
       const e = toAgentError(isAbort(err) || this.abort.signal.aborted ? new AgentError('cancelled', 'Stopped.') : err);
       if (e.code === 'cancelled') {
         this.closeOpenSteps('skipped');
@@ -453,6 +463,18 @@ export class AgentRun {
           system = systemFor();
           messages[0] = { role: 'system', content: system };
         }
+      }
+    }
+
+    // The same request done before on this site: its steps again, without the model; the model checks the end.
+    this.recordable = !followUp;
+    if (this.recordable && config.settings.replaySteps !== false && byName.has('read_page')) {
+      const site = siteOf(tab?.url ?? url);
+      const recipe = site ? await findRecipe(site, asked).catch(() => null) : null;
+      if (recipe) {
+        const done = await this.replay(recipe, browser, byName, ctx);
+        if (this.endWith) return this.endWith;
+        messages.push({ role: 'user', content: done });
       }
     }
 
@@ -1054,6 +1076,79 @@ export class AgentRun {
   }
 
   /** Runs one tool call and returns what the model should read. Only cancellation escapes. */
+  /**
+   * A recipe's steps again, each through runTool (its guards and approvals): the page read before each, the control
+   * found by its role, name and place. Stops at the first that isn't there or doesn't go through — the model carries
+   * on from there. Returns what the model is told.
+   */
+  private async replay(recipe: Recipe, browser: BrowserController, byName: Map<string, AgentTool<any>>, ctx: ToolContext): Promise<string> {
+    this.replayKey = recipe.key;
+    const read = () => this.runTool({ id: uid('read_'), name: 'read_page', arguments: { mode: 'overview' } }, byName, ctx);
+    // Started where it was started before.
+    const here = await browser.currentTab().catch(() => null);
+    try {
+      const at = new URL(here?.url ?? '');
+      if (recipe.startPath && at.pathname !== recipe.startPath) {
+        await browser.navigate(`${at.origin}${recipe.startPath}`, this.abort.signal);
+        await sleep(800, this.abort.signal);
+      }
+    } catch {
+      /* no page to start from: the steps say what is missing */
+    }
+    const did: string[] = [];
+    let stopped = '';
+    for (const s of recipe.steps) {
+      this.throwIfCancelled();
+      const page = await read();
+      if (/^(Error|Not )/.test(page)) {
+        stopped = "the page couldn't be read";
+        break;
+      }
+      const args: Record<string, unknown> = { ...s.args };
+      if (s.target) {
+        const el = findTarget(s.target, ctx.elements.onPage());
+        if (!el) {
+          stopped = `“${s.target.name}” isn't on the page now (or there are several)`;
+          break;
+        }
+        args.id = el.id;
+      }
+      const before = this.task.steps.length;
+      const out = await this.runTool({ id: uid('replay_'), name: s.tool, arguments: args }, byName, ctx);
+      const step = this.task.steps.slice(before).find((x) => x.tool === s.tool);
+      if (this.endWith) return '';
+      if (!step || step.status !== 'done' || /^(Error|Not )/.test(out)) {
+        stopped = `“${s.label}” didn't go through (${clip(out, 160)})`;
+        break;
+      }
+      did.push(s.label);
+    }
+    const page = await read();
+    this.replayOk = !stopped;
+    const list = did.length ? did.map((d) => `“${d}”`).join(', ') : 'nothing';
+    return stopped
+      ? `(${REPLAY_HEAD} Done again from an earlier run of this same request, without you: ${list}. It stopped there: ${stopped}. Carry on from where it is — do only what is left; don't redo the steps above.)\n\nThe page now:\n${page}`
+      : `(${REPLAY_HEAD} Done again from an earlier successful run of this same request, without you: ${list}. Don't redo them. Check the page below: if the request asked for information, answer it from the page; if anything is left, do only that.)\n\nThe page now:\n${page}`;
+  }
+
+  /** The task ended: its steps kept for replay (done, nothing declined, nothing asked of the user), or how the replay went. */
+  private keepForReplay(done: boolean) {
+    if (this.replayKey) void noteReplay(this.replayKey, done && this.replayOk).catch(() => undefined);
+    if (!done || !this.recordable || this.options.config.settings.replaySteps === false) return;
+    if (this.replayKey && this.replayOk) return;
+    // A task that undid a wrong click, or asked the user: its steps are not a clean way to do it again.
+    if (!this.trace.length || this.endWith || this.usedTools.has('ask_user') || this.usedTools.has('undo_click')) return;
+    const site = siteOf(this.task.url);
+    if (!site) return;
+    let startPath = '';
+    try {
+      startPath = new URL(this.task.url).pathname;
+    } catch {
+      /* none */
+    }
+    void saveRecipe({ site, startPath, request: this.options.request, steps: this.trace }).catch(() => undefined);
+  }
+
   private async runTool(call: ToolCall, byName: Map<string, AgentTool<any>>, ctx: ToolContext): Promise<string> {
     const tool = byName.get(call.name);
     // A call that can't run still shows in the activity — otherwise the user (and whoever debugs it) never sees it.
@@ -1299,6 +1394,8 @@ Don't press any other of the form's buttons. Read the page and tell the user wha
       // Doing something on the page (other than closing a pop-up) ends the time of its opening pop-ups —
       // unless that very action opens a new page, which starts it again.
       if (isAction && !closesPopup(tool.name, args, ctx)) ctx.arrivalOpen = false;
+      // The control the action is on, as it is now (after the action its id may be gone).
+      const replayTarget = typeof (args as { id?: unknown }).id === 'number' ? targetOf(ctx.elements.get((args as { id: number }).id)) : undefined;
       const outcome = await this.inFront(ctx, () => this.leavingAsked(tool, ctx, step, () => tool.execute(args, ctx)));
       if (before) {
         const record: ClickRecord = { label: step.label, before, after: await this.inFront(ctx, () => pageState(ctx)) };
@@ -1322,6 +1419,11 @@ This is the ${this.noEffect === 2 ? 'second' : `${this.noEffect}th`} click in th
         }
       }
       finish({ status: 'done', note: outcome.note, ...(dev ? { result: clip(outcome.output, 4000) } : {}) });
+      // An action that worked: one step of the request's replay — the control by its role, name and place, not its id.
+      if (isAction || REPLAY_MOVES.has(tool.name)) {
+        const { id: _id, ...rest } = args as Record<string, unknown>;
+        this.trace.push({ tool: tool.name, args: rest, ...(replayTarget ? { target: replayTarget } : {}), label: step.label });
+      }
       // What the user let it do stays in the model's memory when older steps are cut to fit — or, a delete
       // done and forgotten, it looks for the record again and deletes another.
       if (!approvalNeeded) return outcome.output;
@@ -1667,6 +1769,10 @@ export const DECISION_HEAD = 'Decision (from';
 export const REQUEST_HEAD = "(The user's request — this is your task:)";
 /** Ends the first page read: the request once more, last. */
 const REQUEST_AGAIN = "(Your task — the user's request:";
+/** What a replay did, told to the model. */
+const REPLAY_HEAD = 'Replayed:';
+/** Ways to another page or menu (read-only tools, but steps of the way): kept in a replay too. */
+const REPLAY_MOVES = new Set(['navigate', 'open_menu', 'go_back', 'go_forward']);
 /** Tools marked read-only that still bring another page: reading it is the model's next step anyway. */
 /** A page read that lists all of the page's controls: none left out for find_element to find. */
 export const listsEveryControl = (page: string) => /Interactive elements/.test(page) && !/more not listed/.test(page);

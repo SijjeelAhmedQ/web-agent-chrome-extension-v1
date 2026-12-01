@@ -112,6 +112,7 @@ export const DEFAULT_SETTINGS: Settings = {
   maxTextChars: 12000,
   realClicks: true,
   maxTaskCost: 0.05,
+  replaySteps: true,
   voice: { enabled: false, serverUrl: '', key: '', engine: 'whisper', lang: 'en-US', vocabulary: '', autoSend: false, mode: 'handsfree', pauseMs: 1000, livePartials: true, voiceCommands: true, speak: true, cloudModel: 'openai/whisper-large-v3-turbo', noDataKept: true },
 };
 
