@@ -2,7 +2,7 @@ import { BrowserController, PageError } from '@/extension/browser/controller';
 import { describeCall } from '@/extension/browser/netWatch';
 import { crawlerSettings } from '@/shared/constants/defaults';
 import { recordCall } from '@/shared/storage/costLedger';
-import type { AgentConfig, AppConfig, CrawledPage, CrawlerSettings, CrawlHint, KnowledgeBase, ProviderConfig } from '@/shared/types/config';
+import type { AgentConfig, AppConfig, CrawledPage, CrawlerSettings, CrawlHint, KnowledgeBase, KnowledgeEntry, ProviderConfig } from '@/shared/types/config';
 import type { ClickResult } from '@/extension/messaging/protocol';
 import type { DialogInfo, ElementInfo, PageSnapshot } from '@/shared/types/page';
 import { sleep, uid } from '@/shared/utils';
@@ -12,7 +12,7 @@ import { contextWindowOf, resolveProvider } from '../runtime/agentRun';
 import { meteredClient } from '../runtime/costLog';
 import { saveCrawl, type SavedCrawl } from './savedCrawl';
 import { modelHelp, viewLine, type HelpPage, type HelpStep } from './modelHelp';
-import { addProposals, hostOf, type ProposedEntry } from './merge';
+import { addProposals, entryKey, hostOf, type ProposedEntry } from './merge';
 import { budgetFor, pagePrompt, parseWritten, sitePrompt, type PageCapture } from './prompts';
 import { controlNames, dangerOf, fullAccessDanger, isTestContact, mentionsProtected, mergedControls, dummyFor, exampleIn, fieldFormat, formName, isSameScreen, sampleValue, SENDS } from './risk';
 import { isLoginUrl, isLogoutUrl, normalizeUrl, pageOfScreen, sameSite, templateOf } from './urls';
@@ -78,10 +78,21 @@ export interface CrawlState {
   /** Minutes spent exploring (time it waited for the user not counted), and the limit (0: none). */
   minutes: number;
   timeLimit: number;
+  /** Entries from earlier crawls this one could not find (a page gone, controls not there any more): in the review. */
+  stale?: StaleEntry[];
   /** What the model worked out where the code got stuck (kept with the knowledge base for the next crawl). */
   hints?: CrawlHint[];
   /** What was seen and clicked, and what was left and why — so nothing is left without saying (at the end). */
   coverage?: CrawlCoverage;
+}
+
+/** An entry of the knowledge base this crawl could not find again — shown in the review; `remove`: the user's tick. */
+export interface StaleEntry {
+  entryId: string;
+  title: string;
+  kind: KnowledgeEntry['kind'];
+  why: string;
+  remove: boolean;
 }
 
 export interface CrawlCoverage {
@@ -114,6 +125,8 @@ export interface CrawlOptions {
 export interface Target {
   url: string;
   from?: { url: string; title: string; via: string };
+  /** A page the knowledge base has from an earlier crawl: opened again to see it is still there. */
+  known?: boolean;
 }
 
 /** Where exploring was — enough to carry on after the panel closed or the extension reloaded. */
@@ -412,6 +425,8 @@ export class CrawlRun {
   private pagesWithControls = 0;
   /** What a control (not a table row's) did, the last time it was clicked anywhere. */
   private anyOutcome = new Map<string, string>();
+  /** Pages the knowledge base has that are gone now (template → why). */
+  private gone = new Map<string, string>();
   /** Where on its page (its context) a control was first clicked: the same name elsewhere on a page isn't the frame's. */
   private sharedWhere = new Map<string, string>();
   /** Controls of the first page explored (the frame is on it). */
@@ -609,6 +624,10 @@ export class CrawlRun {
     this.set({ proposals });
   }
 
+  setStale(stale: StaleEntry[]) {
+    this.set({ stale });
+  }
+
   setNeverClick(neverClick: string[]) {
     this.set({ neverClick });
   }
@@ -658,6 +677,7 @@ export class CrawlRun {
       if (this.abort.signal.aborted) return this.state;
       await this.writeSite();
       this.addCrawlRules();
+      this.findStale();
       this.set({ phase: 'review', doing: 'Review what was learned, then save.', prompts: [] });
       this.log(`Done: ${this.state.pagesDone} pages, ${this.state.proposals.length} knowledge entries to review.`, 'ok');
     } catch (err) {
@@ -695,6 +715,8 @@ export class CrawlRun {
       }
       this.signedInAt = Date.now();
       this.enqueue({ url: normalizeUrl((await this.browser.currentTab()).url ?? start) ?? start });
+      // Updating: the pages learned before are opened again too — one that is gone is shown in the review.
+      if (this.o.mode !== 'replace') for (const p of this.o.existing?.pages ?? []) if (sameSite(p.url, host)) this.enqueue({ url: p.url, known: true });
       if (this.s.writeWhileExploring) this.writer = this.writeLoop();
       await this.explore();
       this.log(this.stopping ? 'Exploring stopped.' : 'Every page found has been visited.', 'ok');
@@ -857,6 +879,7 @@ export class CrawlRun {
     const url = normalizeUrl(tab.url ?? '') ?? target.url;
     if (!sameSite(url, this.state.host)) {
       this.log(`${pathOf(target.url)} goes to another site (${hostOf(url)}) — not followed.`);
+      if (target.known) this.gone.set(templateOf(target.url), `it now goes to another site (${hostOf(url)})`);
       return;
     }
     if (await this.sessionGone(url, target.url)) {
@@ -864,6 +887,8 @@ export class CrawlRun {
       return this.visit(target);
     }
     if (url !== target.url) {
+      // A page learned before that now opens another (the site took it away): gone.
+      if (target.known && templateOf(url) !== templateOf(target.url)) this.gone.set(templateOf(target.url), `it now opens ${pathOf(url)} instead`);
       // Redirected: the page it went to is the one read (once).
       const t = templateOf(url);
       if (this.templates.has(t) && t !== templateOf(target.url)) return;
@@ -880,6 +905,12 @@ export class CrawlRun {
     const scrolled = await this.scrollThrough();
     const snap = await this.read();
     this.set({ current: { url, title: snap.title } });
+    // The site says the page isn't there (“404”, “Page not found”): gone, not a page to learn.
+    if (NOT_FOUND.test(`${snap.title} ${snap.headings.slice(0, 3).join(' ')}`)) {
+      this.gone.set(templateOf(url), 'the site says it is not found');
+      this.log(`${pathOf(url)}: the site says this page is not found.`, 'warn');
+      return;
+    }
     const capture = this.captureOf(snap, url, target.from);
     addScrolledText(capture, scrolled);
     this.screens.add(screenSignature(snap));
@@ -2859,6 +2890,54 @@ export class CrawlRun {
     this.reportCoverage();
   }
 
+  /**
+   * Entries of the knowledge base from earlier crawls that this one could not find again: their page is gone (it now
+   * opens another, or says “not found”), or — a page entry this crawl did not write again — the buttons and fields it
+   * names are not on its page any more. Shown in the review; a gone page's own entry is set to be removed.
+   */
+  private findStale() {
+    const kb = this.o.existing;
+    if (!kb?.entries.length || this.o.mode === 'replace') return;
+    let origin = '';
+    try {
+      origin = new URL(this.state.startUrl).origin;
+    } catch {
+      return;
+    }
+    const seen = new Map<string, string>();
+    for (const c of this.state.captures) {
+      const t = c.template.split('#')[0];
+      const all = [c.title, ...c.headings, c.text, ...c.controls, ...c.clicks, ...c.dialogs, ...c.fields].join('\n').toLowerCase();
+      seen.set(t, `${seen.get(t) ?? ''}\n${all}`);
+    }
+    const rewritten = new Set(this.state.proposals.map((p) => entryKey(p.kind, p.title)));
+    const stale: StaleEntry[] = [];
+    for (const e of kb.entries) {
+      // What the user wrote in a file, or what this crawl wrote again, is not stale.
+      if (e.source === 'md' || rewritten.has(entryKey(e.kind, e.title))) continue;
+      const paths = [...new Set(e.content.match(/(?<![\w.:/])\/[\w\-./%]*[\w\-%]/g) ?? [])].slice(0, 6);
+      const templates = paths.map((p) => templateOf(origin + p));
+      const goneWhy = templates.map((t) => this.gone.get(t)).find(Boolean);
+      if (goneWhy) {
+        stale.push({ entryId: e.id, title: e.title, kind: e.kind, why: `its page is gone — ${goneWhy}`, remove: e.kind === 'page' || e.kind === 'navigation' });
+        continue;
+      }
+      if (e.kind !== 'page') continue;
+      const page = templates.find((t) => seen.has(t));
+      if (!page) continue;
+      const text = seen.get(page)!;
+      const names = [...new Set([...e.content.matchAll(/[“"]([^”"\n]{2,40})[”"]/g)].map((m) => m[1].trim()))].filter((n) => !/^(\/|https?:)/.test(n));
+      const missing = names.filter((n) => !text.includes(n.toLowerCase()));
+      // Most of them missing is more likely a page read differently than a page changed: not said.
+      if (missing.length && missing.length <= Math.max(1, names.length * 0.6)) {
+        stale.push({ entryId: e.id, title: e.title, kind: e.kind, why: `not on its page any more: ${missing.slice(0, 8).map((n) => `“${n}”`).join(', ')}`, remove: false });
+      }
+    }
+    if (!stale.length) return;
+    this.set({ stale });
+    this.log(`${stale.length} entr${stale.length === 1 ? 'y' : 'ies'} from before could not be found again — see “Not found any more” in the review.`, 'warn');
+  }
+
   /** What was seen, clicked and left (and why): in the log and shown with the review — nothing left without saying. */
   private reportCoverage() {
     const left = [...this.cov.left].map(([why, names]) => ({ why, names: [...names] })).sort((a, b) => b.names.length - a.names.length);
@@ -2989,6 +3068,7 @@ export class CrawlRun {
       id: s.id, host: s.host, siteName: s.siteName, startUrl: s.startUrl, model: s.model,
       phase: s.phase, pagesDone: s.pagesDone, captures: s.captures, pages: s.pages, proposals: s.proposals,
       neverClick: s.neverClick, otherSites: s.otherSites, spent: s.spent, startedAt: s.startedAt,
+      stale: s.stale ?? [],
       hints: s.hints ?? [],
       written: [...this.written], notes: this.notes, savedAt: Date.now(),
       ...(s.phase === 'exploring' || s.phase === 'paused' ? { explore: this.exploreState() } : {}),
@@ -3015,6 +3095,7 @@ export class CrawlRun {
       pagesDone: saved.pagesDone, captures: saved.captures, pages: saved.pages, proposals: saved.proposals,
       neverClick: saved.neverClick, otherSites: saved.otherSites ?? [], spent: saved.spent ?? 0, startedAt: saved.startedAt,
       hints: saved.hints ?? [],
+      stale: saved.stale ?? [],
       phase: review ? 'review' : 'explored', prompts: [], current: null,
       writing: { done: this.written.size, total: saved.captures.length },
       doing: review ? 'Review what was learned, then save.' : `Opened again: ${saved.pagesDone} pages read${this.written.size ? `, ${this.written.size} written` : ''}. Write the knowledge base when ready.`,
@@ -3048,6 +3129,7 @@ export class CrawlRun {
       pagesDone: Math.max(0, saved.pagesDone - (saved.pages.length - pages.length)), captures: saved.captures, pages, proposals: saved.proposals,
       neverClick: saved.neverClick, otherSites: saved.otherSites ?? [], spent: saved.spent ?? 0, startedAt: saved.startedAt,
       hints: saved.hints ?? [],
+      stale: saved.stale ?? [],
       prompts: [], current: null, phase: 'paused',
       writing: { done: this.written.size, total: saved.captures.length },
     });
@@ -3183,6 +3265,9 @@ function pathOf(url: string): string {
 const withScheme = (s: string) => (/^[a-z]+:\/\//i.test(s) ? s : `https://${s}`);
 
 /** Most model calls on one page, where the code got stuck (the user's cap): then the page is left, and the log says so. */
+/** A page that says it isn't there. */
+const NOT_FOUND = /\b(404|page not found|not found|page (?:does not|doesn't) exist|no longer (?:exists|available))\b/i;
+
 const HELP_STEPS = 8;
 
 /** A step the model took, in a line. */

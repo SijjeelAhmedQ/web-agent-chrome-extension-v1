@@ -699,6 +699,24 @@ function Review({ crawler }: { crawler: Crawler }) {
           ))}
         </div>
       ))}
+      {(s.stale ?? []).length > 0 && (
+        <div className="crawl-group">
+          <div className="crawl-group-title">
+            Not found any more <span>{s.stale!.length}</span>
+          </div>
+          <p className="crawl-stale-lede">Entries from before that this crawl could not find again. Tick “Remove” to take one out of the knowledge base.</p>
+          {s.stale!.map((x) => (
+            <div key={x.entryId} className={`crawl-entry crawl-stale ${x.remove ? 'is-off' : ''}`}>
+              <label className="crawl-entry-head">
+                <Checkbox checked={x.remove} onChange={(e) => crawler.setStale(s.stale!.map((y) => (y.entryId === x.entryId ? { ...y, remove: e.target.checked } : y)))} aria-label={`Remove ${x.title}`} />
+                <span className="crawl-stale-title">{x.title}</span>
+                <span className="pill">{x.remove ? 'remove' : 'keep'}</span>
+              </label>
+              <div className="crawl-stale-why">{x.why}</div>
+            </div>
+          ))}
+        </div>
+      )}
       {s.neverClick.length > 0 && (
         <div className="crawl-group">
           <div className="crawl-group-title">

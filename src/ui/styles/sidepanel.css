@@ -1366,6 +1366,33 @@ body {
   opacity: 0.55;
 }
 
+/* Entries from before that the crawl could not find again. */
+.crawl-stale-lede {
+  margin: 0 0 2px;
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+.crawl-entry.crawl-stale {
+  border-left: 3px solid var(--warning);
+}
+
+.crawl-entry-head .crawl-stale-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.crawl-stale-why {
+  margin: 3px 0 0 24px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
 .crawl-entry-head {
   display: flex;
   align-items: center;
