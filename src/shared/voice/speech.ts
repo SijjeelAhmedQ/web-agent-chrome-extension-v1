@@ -1,5 +1,6 @@
-import type { SpeechEngine, VoiceSettings } from '../types/config';
+import type { SpeechEngine, VoiceRun, VoiceSettings } from '../types/config';
 import { AgentError } from '../utils/errors';
+import { transcribeCloud } from './cloudSpeech';
 
 /**
  * Client for the speech server in kaggle/careflow_gpu_server.py:
@@ -12,6 +13,7 @@ export const SPEECH_ENGINES: { id: SpeechEngine; label: string; short: string; n
   { id: 'whisper', label: 'Whisper large-v3 turbo', short: 'Whisper turbo v3', note: 'Best with non-US accents, and uses your vocabulary to spell names right.' },
   { id: 'omi', label: 'Omi Med STT v1', short: 'Omi Med STT', note: 'A speech model trained for medical dictation.' },
   { id: 'browser', label: 'Chrome speech', short: 'Chrome speech', note: 'Built into Chrome — no server to run. Chrome sends the audio to Google to recognise it.' },
+  { id: 'openrouter', label: 'OpenRouter', short: 'OpenRouter voice', note: 'Any speech model on OpenRouter, with your OpenRouter key — no server to run.' },
 ];
 
 /** The languages the microphone listens for. */
@@ -92,7 +94,13 @@ async function call(url: string, init: RequestInit, signal?: AbortSignal): Promi
   throw new AgentError('model_error', `The speech server returned an error (${res.status}).`, detail);
 }
 
-export async function transcribe(voice: VoiceSettings, pcm: Int16Array, signal?: AbortSignal, options: { partial?: boolean } = {}): Promise<Transcript> {
+export async function transcribe(voice: VoiceRun, pcm: Int16Array, signal?: AbortSignal, options: { partial?: boolean } = {}): Promise<Transcript> {
+  if (voice.engine === 'openrouter') {
+    // Live text while speaking would be a paid request every second: OpenRouter writes once, when you pause.
+    if (options.partial) throw new AgentError('cancelled', 'No live text with OpenRouter.');
+    const t = await transcribeCloud(voice, pcm, SAMPLE_RATE, signal);
+    return { text: t.text, unclear: false, ms: t.ms };
+  }
   const params = new URLSearchParams({ engine: voice.engine, language: (voice.lang || 'en-US').split('-')[0] });
   // Live text while still speaking; servers that don't know the flag simply ignore it.
   if (options.partial) params.set('partial', '1');
@@ -124,5 +132,5 @@ export async function speechHealth(voice: Pick<VoiceSettings, 'serverUrl' | 'key
   };
 }
 
-export const voiceReady = (voice: VoiceSettings): boolean =>
-  voice.enabled && (voice.engine === 'browser' ? !!browserSpeech() : !!voice.serverUrl.trim() && !!voice.key.trim());
+export const voiceReady = (voice: VoiceRun): boolean =>
+  voice.enabled && (voice.engine === 'browser' ? !!browserSpeech() : voice.engine === 'openrouter' ? !!voice.cloudKey?.trim() : !!voice.serverUrl.trim() && !!voice.key.trim());

@@ -60,7 +60,9 @@ async function checkActions(provider: ProviderConfig, model: string, signal: Abo
  * where each runs, and whether it answers. Re-checked on change, on focus and every 2 minutes.
  */
 export function useRuntimeStatus(agent: AgentConfig, config: AppConfig, url = '', running = false) {
-  const voice = config.settings.voice;
+  // The OpenRouter engine uses the OpenRouter key of Models (added here, never saved with the voice settings).
+  const cloudKey = config.providers.find((p) => p.preset === 'openrouter' && p.apiKey.trim())?.apiKey;
+  const voice = useMemo(() => ({ ...config.settings.voice, ...(cloudKey ? { cloudKey } : {}) }), [config.settings.voice, cloudKey]);
   const resolved = useMemo(() => {
     try {
       return resolveProvider(agent, config, url);
@@ -88,6 +90,8 @@ export function useRuntimeStatus(agent: AgentConfig, config: AppConfig, url = ''
     const actions = provider ? checkActions(provider, model, ctrl.signal) : Promise.resolve(null);
     const speech = voiceOn && voice.engine === 'browser'
       ? Promise.resolve<Health>({ state: 'ok', message: 'Built into Chrome — no server needed' })
+      : voiceOn && voice.engine === 'openrouter'
+      ? Promise.resolve<Health>({ state: 'ok', message: `${voice.cloudModel || 'Whisper large-v3 turbo'} on OpenRouter` })
       : voiceOn
       ? speechHealth(voice, ctrl.signal)
           .then((h): Health => {
@@ -134,7 +138,7 @@ export function useRuntimeStatus(agent: AgentConfig, config: AppConfig, url = ''
     : null;
   const engine = SPEECH_ENGINES.find((e) => e.id === voice.engine)!;
   const speech: RuntimePart | null = voiceOn
-    ? { name: engine.short, id: engine.label, location: voice.engine === 'browser' ? { kind: 'cloud', label: 'Google, through Chrome', host: '' } : locationOf(speechBase(voice.serverUrl), config.providers.some((p) => p.preset === 'kaggle' && speechBase(p.baseUrl) === speechBase(voice.serverUrl)) ? 'kaggle' : undefined), connection: 'Voice', health: voiceHealth }
+    ? { name: engine.short, id: engine.label, location: voice.engine === 'browser' ? { kind: 'cloud', label: 'Google, through Chrome', host: '' } : voice.engine === 'openrouter' ? { kind: 'cloud', label: 'OpenRouter', host: 'openrouter.ai' } : locationOf(speechBase(voice.serverUrl), config.providers.some((p) => p.preset === 'kaggle' && speechBase(p.baseUrl) === speechBase(voice.serverUrl)) ? 'kaggle' : undefined), connection: 'Voice', health: voiceHealth }
     : null;
 
   return { actions, voice: speech, checkedAt, refresh };

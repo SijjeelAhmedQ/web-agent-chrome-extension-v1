@@ -349,8 +349,11 @@ export interface CustomToolConfig {
   updatedAt: number;
 }
 
-/** whisper and omi: the speech server (the Kaggle notebook); browser: Chrome's own speech recognition (Web Speech API). */
-export type SpeechEngine = 'whisper' | 'omi' | 'browser';
+/**
+ * whisper and omi: the speech server (the Kaggle notebook); browser: Chrome's own speech recognition (Web Speech API);
+ * openrouter: a speech-to-text model on OpenRouter, with the OpenRouter key of Models.
+ */
+export type SpeechEngine = 'whisper' | 'omi' | 'browser' | 'openrouter';
 
 /** Voice input: speech is recorded in the side panel and transcribed by a speech server (the Kaggle notebook). */
 export interface VoiceSettings {
@@ -378,7 +381,14 @@ export interface VoiceSettings {
   voiceCommands: boolean;
   /** Spoken replies (Chrome's voices): a request made by voice gets its approval question, and what was done, said aloud. */
   speak: boolean;
+  /** OpenRouter: the speech-to-text model (e.g. openai/whisper-large-v3-turbo). */
+  cloudModel?: string;
+  /** OpenRouter: only providers that keep no data (zero data retention) hear the audio. */
+  noDataKept?: boolean;
 }
+
+/** Voice settings as used, with the OpenRouter key from Models added (never saved with the settings). */
+export type VoiceRun = VoiceSettings & { cloudKey?: string };
 
 /** The user's edits to a built-in tool (Configuration → Tools). Empty fields keep the default. */
 export interface ToolOverride {

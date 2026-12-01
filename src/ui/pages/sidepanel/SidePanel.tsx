@@ -22,6 +22,7 @@ import { AccountChip } from '../../components/AccountChip';
 import { CrawlView } from './CrawlView';
 import { isLearnRequest, KNOWLEDGE_AGENT } from './knowledgeAgent';
 import { Composer, type ComposerHandle } from './Composer';
+import { useVoice } from '../../hooks/useVoice';
 import { EmptyState } from './EmptyState';
 import { HistoryView } from './HistoryView';
 import { TurnView } from './Turn';
@@ -109,7 +110,7 @@ export function SidePanel() {
     return [t.approval, ...(t.members ?? []).map((m) => m.approval)].filter((a): a is NonNullable<typeof a> => !!a);
   })();
 
-  const voice = settings.voice;
+  const voice = useVoice();
   const speak = (text: string) => {
     if (voice.speak) void say(text, voice.lang);
   };
@@ -265,8 +266,8 @@ export function SidePanel() {
               showSuggestions={settings.showSuggestions}
               canAct={canAct}
               voiceHint={
-                voiceReady(settings.voice)
-                  ? settings.voice.mode === 'handsfree' && settings.voice.engine !== 'browser'
+                voiceReady(voice)
+                  ? voice.mode === 'handsfree' && voice.engine !== 'browser'
                     ? 'Or just talk: click the mic once, then pause after each request.'
                     : 'Or click the mic and say what you need.'
                   : undefined
@@ -308,7 +309,7 @@ export function SidePanel() {
             </button>
           </div>
         )}
-        <Composer ref={composer} tab={tab} running={running} disabled={crawler.active} siteMode={siteMode} voice={settings.voice} onSend={(t) => { byVoice.current = false; if (!running && goDirect(t)) return; onSend(t); }} onStop={stop} onVoiceCommand={onVoiceCommand} approvalPending={pendingApprovals.length > 0} />
+        <Composer ref={composer} tab={tab} running={running} disabled={crawler.active} siteMode={siteMode} voice={voice} onSend={(t) => { byVoice.current = false; if (!running && goDirect(t)) return; onSend(t); }} onStop={stop} onVoiceCommand={onVoiceCommand} approvalPending={pendingApprovals.length > 0} />
       </footer>
     </div>
   );
