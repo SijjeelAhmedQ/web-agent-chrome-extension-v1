@@ -11,6 +11,7 @@ import {
   isVisible,
   OVERLAY_HOST_ID,
   hasHiddenMenu,
+  looksLikeSelect,
   isDisabled,
   roleOf,
 } from './elements';
@@ -74,6 +75,15 @@ export function describeElement(el: Element): ElementInfo {
   const hasPopup = el.getAttribute('aria-haspopup');
   const auto = el.getAttribute('aria-autocomplete');
   if (hasPopup === 'listbox' || hasPopup === 'tree' || hasPopup === 'grid' || auto === 'list' || auto === 'both' || el.getAttribute('role') === 'combobox' || (el instanceof HTMLInputElement && !!el.list)) info.picks = true;
+  // A select drawn without ARIA (OrangeHRM's div showing “-- Select --” beside a caret): it opens a list all the same.
+  if (!info.picks && !isAnchor(el) && !isButton(el) && looksLikeSelect(el)) {
+    info.picks = true;
+    const shown = isHTML(el) ? el.innerText.trim() : '';
+    if (shown) info.value = clip(shown, 80);
+    // Its name: the label the page shows for it (“Employment Status”), not what it shows (“-- Select --”).
+    const caption = visualLabel(el);
+    if (caption && caption !== shown) info.name = clip(caption, 80);
+  }
   if (['link', 'button', 'clickable', 'menuitem'].includes(role) && hasHiddenMenu(el)) info.hasMenu = true;
   if (isDisabled(el)) info.disabled = true;
   if (role === 'combobox' && !info.value) {

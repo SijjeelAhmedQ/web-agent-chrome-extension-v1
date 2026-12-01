@@ -412,6 +412,10 @@ export class CrawlRun {
   private pagesWithControls = 0;
   /** What a control (not a table row's) did, the last time it was clicked anywhere. */
   private anyOutcome = new Map<string, string>();
+  /** Where on its page (its context) a control was first clicked: the same name elsewhere on a page isn't the frame's. */
+  private sharedWhere = new Map<string, string>();
+  /** Controls of the first page explored (the frame is on it). */
+  private firstLabels = new Set<string>();
   /** Values it typed itself: a form that holds only these may be sent. */
   private typed = new Set<string>();
   /** Controls that delete, save, send or sign out, wherever seen (pop-ups too): the chat agent asks before them. */
@@ -1341,6 +1345,8 @@ export class CrawlRun {
     // Which controls every page has (a header's buttons, a sidebar's): counted per page.
     this.pagesWithControls++;
     for (const l of labels) this.labelPages.set(l, (this.labelPages.get(l) ?? 0) + 1);
+    // The first page's controls: the site's frame (header, menu) is there too — a list page's “Add” is not.
+    if (!this.firstLabels.size) for (const l of labels) this.firstLabels.add(l);
     let clicks = 0;
     for (const el of candidates) {
       if (clicks >= this.lim.clicks || this.stopping || this.timeUp()) {
@@ -1366,8 +1372,18 @@ export class CrawlRun {
       // icon or a page's own button is tried on every kind of page — the same name does other things there.
       const key = `${capture.template}|${label.toLowerCase()}`;
       const shared = `*${label.toLowerCase()}`;
+      // Taken from another page only for the site's frame (on most pages), or one left alone by its name: a page's own
+      // “Add” does other things on each page (OrangeHRM: Employee List's “Add” was written up as the users page's).
+      // The frame is the same name in the same place (a header's, a sidebar's): “Add” on three list pages of five
+      // counted as site-wide, though each page's “Add” opens another form.
+      const elsewhere = rowOf(el) ? undefined : this.clickedNames.get(shared);
+      const frame =
+        this.siteWide(label) &&
+        (this.labelPages.get(label.toLowerCase()) ?? 0) >= 3 &&
+        this.firstLabels.has(label.toLowerCase()) &&
+        (this.sharedWhere.get(label.toLowerCase()) ?? el.context ?? '') === (el.context ?? '');
       const known =
-        (rowOf(el) ? undefined : this.clickedNames.get(shared) ?? (this.siteWide(label) ? this.anyOutcome.get(label.toLowerCase()) : undefined)) ?? this.clickedNames.get(key);
+        (rowOf(el) ? undefined : frame ? (elsewhere ?? this.anyOutcome.get(label.toLowerCase())) : elsewhere?.endsWith('not clicked') ? elsewhere : undefined) ?? this.clickedNames.get(key);
       if (known) {
         capture.clicks.push(`“${label}”: ${known} (seen on another page)`);
         this.cov.known++;
@@ -1382,7 +1398,9 @@ export class CrawlRun {
         this.cov.known++;
         continue;
       }
-      const why = this.dangerHere(el, capture.title);
+      // A list's “Reset” beside its “Search” (in the same place) only empties the filters: clicked like the search.
+      const filterReset = /^\s*(reset|clear)( (filters?|search|all))?\s*$/i.test(label) && snap.elements.some((e) => e.id !== el.id && e.role === 'button' && /^\s*(search|filter|find|apply( filters?)?)\s*$/i.test(labelOf(e)) && (e.context ?? '') === (el.context ?? ''));
+      const why = filterReset ? null : this.dangerHere(el, capture.title);
       // On a test site, or what it never does: left, and said — nobody is asked.
       if (why && (this.full || fullAccessDanger(el, this.s.protectedNames ?? [], capture.title))) {
         capture.clicks.push(`“${label}”: ${why} — not clicked`);
@@ -1415,6 +1433,7 @@ export class CrawlRun {
       if (!this.siblingClicks.has(sibling)) this.siblingClicks.set(sibling, { template: capture.template, outcome });
       if (!rowOf(el) && sharedOutcome(outcome)) this.clickedNames.set(shared, outcome);
       if (!rowOf(el)) this.anyOutcome.set(label.toLowerCase(), outcome);
+      if (!rowOf(el) && !this.sharedWhere.has(label.toLowerCase())) this.sharedWhere.set(label.toLowerCase(), el.context ?? '');
       this.clickedNames.set(key, outcome);
       if (this.abort.signal.aborted) return;
     }
@@ -1436,6 +1455,11 @@ export class CrawlRun {
         await this.browser.navigate(pageUrl, this.abort.signal);
         await this.waitForContent();
         id = await this.idFor(el);
+        // A part of the page that comes late (a widget filled from the server): looked for a few seconds more.
+        for (let i = 0; id === null && i < 5 && !this.abort.signal.aborted; i++) {
+          await sleep(1000, this.abort.signal);
+          id = await this.idFor(el);
+        }
       }
       if (id === null) return 'gone from the page';
       try {
@@ -1469,7 +1493,9 @@ export class CrawlRun {
           await this.waitForLogin(url, false);
         }
         await this.browser.navigate(pageUrl, this.abort.signal);
-        await sleep(400, this.abort.signal);
+        // Back on the page, its parts that load after it (a dashboard's widgets) are waited for: tried at once, the
+        // next control wasn't there yet and was written up as “gone from the page” (OrangeHRM's Quick Launch).
+        await this.waitForContent();
         return outcome;
       }
       // A pop-up?
@@ -2111,18 +2137,46 @@ export class CrawlRun {
    * A dropdown's choices: it is opened, the options that appear are read, and it is closed again (nothing chosen).
    * Custom dropdowns (a text box that opens a list) show their options only while open.
    */
+  /** The choices read last, and from which field: the same list again for another field is the last one left open. */
+  private lastChoices: { id: number; key: string } | null = null;
+
   private async optionsOf(el: ElementInfo): Promise<string[]> {
+    const stale = (options: string[]) => !!this.lastChoices && this.lastChoices.id !== el.id && this.lastChoices.key === options.join('|');
     // The list the field points at is often in the page already (hidden): read as it is, nothing opened or re-drawn.
     const kept = await this.browser.send({ kind: 'choices', id: el.id }).catch(() => ({ options: [] as string[] }));
-    if (kept.options.length) return kept.options;
+    if (kept.options.length && !stale(kept.options)) return this.choicesRead(el, kept.options);
     this.set({ doing: `Opening “${labelOf(el) || el.label || el.role}” to read its choices` });
     await this.browser.send({ kind: 'click', id: el.id, highlight: this.o.config.settings.highlightActions });
     await sleep(450, this.abort.signal);
-    const { options } = await this.browser.send({ kind: 'choices', id: el.id }).catch(() => ({ options: [] as string[] }));
-    // Closed again, nothing chosen: Tab moves on, and a list closes when its field loses focus. (Escape would close
-    // the pop-up around it when the list did not open.)
-    await this.browser.send({ kind: 'key', key: 'Tab', id: el.id }).catch(() => undefined);
+    let { options } = await this.browser.send({ kind: 'choices', id: el.id }).catch(() => ({ options: [] as string[] }));
+    // A list that opens only to a real mouse click (OrangeHRM's selects ignore a script's): clicked as a person does,
+    // and closed the same way after (it stays open on a Tab — the next field then read this one's list as its own).
+    let real: { x: number; y: number } | null = null;
+    if (!options.length || stale(options)) {
+      real = await this.browser.send({ kind: 'pointAt', id: el.id }).catch(() => null);
+      if (real) {
+        await this.browser.realClick(real.x, real.y, false).catch(() => null);
+        await sleep(400, this.abort.signal);
+        ({ options } = await this.browser.send({ kind: 'choices', id: el.id }).catch(() => ({ options: [] as string[] })));
+      }
+    }
+    if (real) {
+      await this.browser.realClick(real.x, real.y, false).catch(() => null);
+      await sleep(250, this.abort.signal);
+      // Still open: Escape (the list was open, so it closes the list, not a pop-up around it).
+      const still = await this.browser.send({ kind: 'choices', id: el.id }).catch(() => ({ options: [] as string[] }));
+      if (still.options.length && still.options.join('|') === options.join('|')) await this.browser.send({ kind: 'key', key: 'Escape' }).catch(() => undefined);
+    } else {
+      // Closed again, nothing chosen: Tab moves on, and a list closes when its field loses focus. (Escape would close
+      // the pop-up around it when the list did not open.)
+      await this.browser.send({ kind: 'key', key: 'Tab', id: el.id }).catch(() => undefined);
+    }
     await sleep(200, this.abort.signal);
+    return this.choicesRead(el, stale(options) ? [] : options);
+  }
+
+  private choicesRead(el: ElementInfo, options: string[]): string[] {
+    if (options.length) this.lastChoices = { id: el.id, key: options.join('|') };
     return options;
   }
 

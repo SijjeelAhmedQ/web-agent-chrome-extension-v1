@@ -549,6 +549,24 @@ const MENU_ITEMS = 'a[href], button, [role=menuitem], [role=option], [role=link]
 const MENU_HOST = 'li, [role=menuitem], [role=none], [class*="dropdown"], [class*="menu-item"], [class*="nav-item"]';
 
 /**
+ * A select drawn with plain elements and no ARIA (OrangeHRM's `div` showing “-- Select --” with a caret beside it):
+ * its own text is a “select / choose” prompt or it sits in a select-like wrapper, and a caret, arrow or chevron icon is
+ * next to it. Only a small element — never a section that happens to hold such words.
+ */
+export function looksLikeSelect(el: Element): boolean {
+  if (!(el instanceof HTMLElement) || el.children.length > 3) return false;
+  // The wrapper around the focusable part is not a second select (OrangeHRM's were each counted twice).
+  if (el.querySelector('[tabindex], input, select, button')) return false;
+  const text = (el.innerText ?? el.textContent ?? '').trim();
+  if (text.length > 60) return false;
+  const box = el.closest('[class*="select" i], [class*="dropdown" i]');
+  const prompt = /^(-+\s*)?(select|choose|please select|pick)\b/i.test(text);
+  if (!prompt && !(box && box !== document.body && box.contains(el) && (box.textContent ?? '').trim().length <= 80)) return false;
+  const near = el.parentElement ?? el;
+  return !!near.querySelector('[class*="caret" i], [class*="arrow" i], [class*="chevron" i], [class*="dropdown-icon" i]');
+}
+
+/**
  * Holds a sub-menu that is hidden right now — a hover (or click) menu trigger such as
  * “Patients” in a navigation bar. Marked with aria-haspopup, or its list item contains
  * hidden menu items.

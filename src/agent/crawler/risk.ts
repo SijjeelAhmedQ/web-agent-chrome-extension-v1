@@ -32,13 +32,19 @@ export const ALWAYS_ASK_WORDS = [
   'check in', 'check out', 'start consult', 'end consult', 'arrive', 'mark',
 ];
 
+/** A submit button that only searches or filters (looks, never saves). */
+const LOOKS_ONLY = /^\s*(search|find|filter|apply( filters?)?|show results|look ?up)\s*$/i;
+
 /** A table row's control that is only an arrow (↑ ↓ ▲ ▼): in a row it moves that record, it does not page the list. */
 const ROW_ARROW = /^\s*[↑↓⇧⇩▲▼⬆⬇]+\s*$/;
 
 /** Why clicking this needs the user's OK, or null when it is only looking around. */
 export function dangerOf(el: Pick<ElementInfo, 'name' | 'role' | 'type' | 'href' | 'label' | 'context'>, askWords: string[] = DEFAULT_ASK_WORDS): string | null {
   const name = `${el.name ?? ''} ${el.label ?? ''}`.trim();
-  if (el.type === 'submit' || el.type === 'reset') return 'submits a form';
+  // A reset button only empties the form in the browser; a search or filter form's submit only looks (OrangeHRM's
+  // “Reset” and “Search” were left as “submits a form” — the list's filters never tried).
+  if (el.type === 'reset' || /^\s*(reset|clear)( (filters?|search))?\s*$/i.test(name) && /\b(filter|search)/i.test(`${el.context ?? ''} ${el.label ?? ''}`)) return null;
+  if (el.type === 'submit' && !LOOKS_ONLY.test(name)) return 'submits a form';
   if (el.href && /(log-?out|sign-?out|log-?off)/i.test(el.href)) return 'signs you out';
   if (ROW_ARROW.test(name) && /\brow \d+/i.test(el.context ?? '')) return 'moves this row (changes the order)';
   const hit = wordsPattern(askWords)?.exec(name) ?? wordsPattern(ALWAYS_ASK_WORDS)?.exec(name);
