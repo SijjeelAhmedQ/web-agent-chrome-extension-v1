@@ -36,7 +36,7 @@ class FakeRecognition {
 type Dialog = ReturnType<typeof useVoiceDialog>;
 
 function mount(onDone: (t: string) => void) {
-  const voice = { ...DEFAULT_SETTINGS.voice, enabled: true, engine: 'browser' as const, lang: 'ur-PK', pauseMs: 1500 };
+  const voice = { ...DEFAULT_SETTINGS.voice, enabled: true, engine: 'browser' as const, lang: 'ur-PK', pauseMs: 1500 }; // an old setting: English is listened for all the same
   const ref: { current: Dialog | null } = { current: null };
   const Probe = () => {
     ref.current = useVoiceDialog(voice, onDone);
@@ -62,7 +62,7 @@ describe('tap-to-talk dialog with Chrome speech', () => {
     const { ref, unmount } = mount(done);
     await act(() => ref.current!.open());
     const rec = FakeRecognition.last;
-    expect(rec.started && rec.lang === 'ur-PK' && rec.continuous && rec.interimResults).toBe(true);
+    expect(rec.started && rec.lang === 'en-US' && rec.continuous && rec.interimResults).toBe(true);
     expect(ref.current!.state).toBe('listening');
 
     act(() => rec.say(['open sta', false]));

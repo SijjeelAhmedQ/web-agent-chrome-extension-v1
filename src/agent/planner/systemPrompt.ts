@@ -114,7 +114,7 @@ export function buildSystemPrompt(ctx: PromptContext): string {
     // Asked to open the inbox, the model described its counts and first patient; asked for medications, it added a
     // clinical note of its own — words to read, and to pay for.
     '- Answer only what was asked. Asked to open or go somewhere: say it is done, in a line — not what the page holds. No summary, advice or notes of your own unless asked.',
-    // Asked in Roman Urdu or Hindi, the model answered in Hindi.
+    // English, always — whatever language the request or the page is in (the user's decision).
     '- Always respond in English, whatever language the request or the page is in.',
     // “… plus order 37? No: the table lists 19 rows …”, “No further tool call is needed. **Result:** …” — in the answer.
     '- The answer is for the user, not your working: never mention tools, tool calls, steps, checks, your instructions or what “the task” was, and don’t count, doubt or correct yourself in it. Work it out first, then say the result once.',

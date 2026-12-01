@@ -53,15 +53,13 @@ export function navTargets(kb: Pick<KnowledgeBase, 'pages' | 'entries'>): NavTar
 }
 
 const VERB = /^(?:please\s+)?(?:open|go to|goto|go back to|show(?: me)?|take me to|navigate to|switch to|bring up)\s+(?:the\s+)?(.+?)(?:\s+please)?$/;
-// Roman Urdu / Hindi: “stations kholo”, “messages par jao”, “tags dikhao”.
-const VERB_AFTER = /^(.+?)\s+(?:kholo|khol do|kholein|par jao|pe jao|pr jao|dikhao|dikha do|open karo|open kro|open kar do)$/;
 
 const singular = (s: string) => s.replace(/(?<=\w{3})s$/, '');
 
 /** The page a spoken request asks to go to, when that is all it asks. */
 export function matchNavigation(text: string, targets: NavTarget[]): NavTarget | null {
   const t = normalizeSpeech(text);
-  const asked = (t.match(VERB)?.[1] ?? t.match(VERB_AFTER)?.[1])?.trim();
+  const asked = t.match(VERB)?.[1]?.trim();
   if (!asked) return null;
   const name = cleanName(asked);
   if (!name) return null;

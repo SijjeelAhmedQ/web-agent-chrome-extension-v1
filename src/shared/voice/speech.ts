@@ -16,12 +16,8 @@ export const SPEECH_ENGINES: { id: SpeechEngine; label: string; short: string; n
   { id: 'openrouter', label: 'OpenRouter', short: 'OpenRouter voice', note: 'Any speech model on OpenRouter, with your OpenRouter key — no server to run.' },
 ];
 
-/** The languages the microphone listens for. */
-export const SPEECH_LANGUAGES: { id: string; label: string }[] = [
-  { id: 'en-US', label: 'English' },
-  { id: 'ur-PK', label: 'Urdu (اردو)' },
-  { id: 'hi-IN', label: 'Hindi (हिन्दी)' },
-];
+/** The language the microphone listens for, and replies are spoken in: English, always (the user's decision). */
+export const SPEECH_LANG = 'en-US';
 
 /** Chrome's speech recognition, where it has one (side panel, options page). */
 export const browserSpeech = (): (new () => SpeechRecognitionLike) | null => {
@@ -101,7 +97,7 @@ export async function transcribe(voice: VoiceRun, pcm: Int16Array, signal?: Abor
     const t = await transcribeCloud(voice, pcm, SAMPLE_RATE, signal);
     return { text: t.text, unclear: false, ms: t.ms };
   }
-  const params = new URLSearchParams({ engine: voice.engine, language: (voice.lang || 'en-US').split('-')[0] });
+  const params = new URLSearchParams({ engine: voice.engine, language: 'en' });
   // Live text while still speaking; servers that don't know the flag simply ignore it.
   if (options.partial) params.set('partial', '1');
   if (voice.engine === 'whisper' && voice.vocabulary.trim()) params.set('prompt', voice.vocabulary.trim().slice(0, 1500));

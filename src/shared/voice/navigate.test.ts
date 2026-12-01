@@ -37,7 +37,8 @@ describe('voice navigation', () => {
     expect(matchNavigation('go to the messages page', targets)?.path).toBe('/messages');
     expect(matchNavigation('Take me to Practice Members please', targets)?.path).toBe('/patients');
     expect(matchNavigation('open the tag page', targets)?.path).toBe('/tags');
-    expect(matchNavigation('stations kholo', targets)?.path).toBe('/mentor-dashboard/layout');
+    // English only (the user's decision).
+    expect(matchNavigation('stations kholo', targets)).toBeNull();
     expect(matchNavigation('Open dashboard', targets)?.path).toBe('/');
   });
 
@@ -49,15 +50,17 @@ describe('voice navigation', () => {
   });
 });
 
-describe('yes and no in Urdu and Hindi', () => {
+describe('yes and no — English only', () => {
   it('answers an approval', async () => {
     const { parseVoiceCommand } = await import('./commands');
     const { approvalQuestion } = await import('./say');
     const waiting = { approvalPending: true, running: true };
-    for (const yes of ['Haan', 'haan kar do', 'Ji haan.', 'ہاں', 'ٹھیک ہے۔', 'हाँ', 'theek hai']) expect(parseVoiceCommand(yes, waiting)).toEqual({ kind: 'approve' });
-    for (const no of ['Nahi', 'nahin', 'نہیں', 'नहीं।', 'rehne do']) expect(parseVoiceCommand(no, waiting)).toEqual({ kind: 'decline' });
+    for (const yes of ['Yes', 'yes please', 'OK.', 'go ahead', 'confirm']) expect(parseVoiceCommand(yes, waiting)).toEqual({ kind: 'approve' });
+    for (const no of ['No', 'cancel', 'skip it', 'do not']) expect(parseVoiceCommand(no, waiting)).toEqual({ kind: 'decline' });
+    // Urdu or Hindi is not listened for: not an answer.
+    for (const other of ['Haan', 'nahi', 'ہاں', 'नहीं']) expect(['approve', 'decline']).not.toContain(parseVoiceCommand(other, waiting).kind);
     // Not while nothing is being asked: then it's a request.
-    expect(parseVoiceCommand('haan', { approvalPending: false, running: false }).kind).toBe('request');
+    expect(parseVoiceCommand('yes', { approvalPending: false, running: false }).kind).toBe('request');
     expect(approvalQuestion({ title: 'Click “Save”?', confirmLabel: 'Confirm' })).toBe('Save? Say yes or no.');
     expect(approvalQuestion({ title: 'Click “Deactivate (never deleted — Tag §1)” — row 5 “Test User · Yellow Flag · Pinned”?', confirmLabel: 'Confirm' })).toBe('Deactivate Test User? Say yes or no.');
     expect(approvalQuestion({ title: 'Which should I press: “Complete”, “Save”?', confirmLabel: 'Confirm', choices: [{ id: 3, label: 'Complete' }, { id: 4, label: 'Save' }], target: 4 })).toBe('Press Save? Say yes or no.');

@@ -16,7 +16,7 @@ export { DEFAULT_DECISION_MODEL, DEFAULT_PICKABLE_MODELS };
 // Changing a record outweighs everything: “summarise and add a task” needs care, not just a good summary.
 const CHANGES = /\b(add|create|save|dismiss|delete|remove|file|unfile|update|edit|change|send|complete|book|schedule|submit|approve|assign|fill|banao|likho|bhejo|hatao|mitao)\b/i;
 const ANALYSIS = /\b(summar\w*|trends?|analy[sz]\w*|issues?|abnormal\w*|why|compare\w*|explain\w*|review\w*|interpret\w*|findings?|what|how many|kitne|kitni|kyun|kya)\b/i;
-const CLICKS = /\b(go ?to|open|click|press|select|choose|search|find|navigate|scroll|back|close|show|switch|hover|tick|untick|type|list|kholo|jao|dabao|dhoondo|dikhao|chuno)\b/i;
+const CLICKS = /\b(go ?to|open|click|press|select|choose|search|find|navigate|scroll|back|close|show|switch|hover|tick|untick|type|list)\b/i;
 
 /** What a request is, from its words alone, and the word that says so. A request none of them fits goes to the decision model. */
 export function kindOfTask(request: string): { kind: TaskKind; word?: string } {

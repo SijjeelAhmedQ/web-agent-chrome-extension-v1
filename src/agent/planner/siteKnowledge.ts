@@ -17,7 +17,7 @@ export const KNOWLEDGE_KINDS: Record<KnowledgeKind, { label: string; heading: st
 };
 
 const ORDER: KnowledgeKind[] = ['rule', 'navigation', 'page', 'workflow'];
-const STOP = new Set(['the', 'and', 'for', 'with', 'then', 'this', 'that', 'from', 'into', 'goto', 'select', 'click', 'open', 'please', 'karo', 'kar', 'aur', 'par', 'mai', 'mein', 'hai', 'ko', 'ka', 'ki', 'ke']);
+const STOP = new Set(['the', 'and', 'for', 'with', 'then', 'this', 'that', 'from', 'into', 'goto', 'select', 'click', 'open', 'please']);
 
 const norm = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
 /** One form of a word for matching: “patients” and “patient”, “inboxes” and “inbox”, “entries” and “entry”. */

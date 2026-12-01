@@ -362,7 +362,7 @@ export interface VoiceSettings {
   serverUrl: string;
   key: string;
   engine: SpeechEngine;
-  /** The language spoken: en-US, ur-PK, hi-IN… (Chrome's speech takes it as it is; the server, its first part). */
+  /** Kept for old settings; voice is English always (SPEECH_LANG), whatever this holds. */
   lang: string;
   /** Names and terms to expect (Whisper only) — patients, drugs, products… */
   vocabulary: string;

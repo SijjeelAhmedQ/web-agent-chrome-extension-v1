@@ -123,7 +123,8 @@ export async function transcribeCloud(voice: VoiceRun, pcm: Int16Array, sampleRa
   const body = {
     model: voice.cloudModel?.trim() || DEFAULT_CLOUD_MODEL,
     input_audio: { data: base64(pcmToWav(pcm, sampleRate)), format: 'wav' },
-    language: (voice.lang || 'en-US').split('-')[0],
+    // English, always.
+    language: 'en',
     ...(voice.vocabulary.trim() ? { prompt: voice.vocabulary.trim().slice(0, 1000) } : {}),
     // Patients' names may be in what is said: by default only providers that keep no data hear it.
     ...(voice.noDataKept !== false ? { provider: { zdr: true } } : {}),

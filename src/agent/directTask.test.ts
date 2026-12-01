@@ -21,10 +21,13 @@ describe('a request that names one control', () => {
     ['click on the Search button', 'Search'],
     ['press Clear', 'Clear'],
     ['goto appointments', 'appointments'],
-    ['search button dabao', 'search'],
-    ['search par click karo', 'search'],
   ])('%s → %s', (request, name) => {
     expect(namedControl(request)).toBe(name);
+  });
+
+  // English only (the user's decision): a request in Roman Urdu is the agent's, not a shortcut's.
+  it.each(['search button dabao', 'search par click karo'])('%s → none', (request) => {
+    expect(namedControl(request)).toBeNull();
   });
 
   it.each(['click save button', 'click delete', 'click search and open the first', 'goto patients then select arya', 'open arya stark', 'select arya stark', 'click the issues tab', 'why is this abnormal'])(

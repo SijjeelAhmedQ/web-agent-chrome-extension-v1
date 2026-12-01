@@ -6,7 +6,7 @@ import { useNavigate } from 'react-router-dom';
 import type { VoiceSettings } from '@/shared/types/config';
 import { toAgentError } from '@/shared/utils/errors';
 import { say } from '@/shared/voice/say';
-import { browserSpeech, SPEECH_ENGINES, SPEECH_LANGUAGES, speechBase, speechHealth, voiceReady, type SpeechHealth } from '@/shared/voice/speech';
+import { browserSpeech, SPEECH_ENGINES, SPEECH_LANG, speechBase, speechHealth, voiceReady, type SpeechHealth } from '@/shared/voice/speech';
 import { useAppDispatch, useAppSelector } from '@/store';
 import { configActions } from '@/store/configSlice';
 import { useVoice } from '../../hooks/useVoice';
@@ -90,7 +90,7 @@ export function VoicePage() {
   const serverSet = !!voice.serverUrl.trim() && !!voice.key.trim();
   const engineLoaded = (id: string) => health.data?.engines.some((e) => e.id === id);
   const handsFree = voice.mode === 'handsfree' && !browser;
-  const lang = voice.lang || 'en-US';
+  const lang = SPEECH_LANG;
 
   const trialText =
     trial.state === 'listening'
@@ -137,22 +137,8 @@ export function VoicePage() {
                 </button>
               ))}
             </div>
-            <div className="two-col" style={{ marginTop: 16 }}>
-              <div>
-                <FieldLabel htmlFor="voice-lang">Language you speak</FieldLabel>
-                <Select id="voice-lang" style={{ width: '100%' }} value={lang} onChange={(v) => update({ lang: v })} options={SPEECH_LANGUAGES.map((l) => ({ value: l.id, label: l.label }))} />
-                <div className="field-help">
-                  {lang === 'en-US'
-                    ? 'Requests, and “yes” / “no” to an approval.'
-                    : openrouter
-                      ? 'Sent to the model with each recording. Whisper models know it. “Haan” / “nahi” answer an approval.'
-                      : voice.engine === 'omi'
-                      ? 'Omi knows English only — pick Whisper or Chrome speech for this language.'
-                      : voice.engine === 'whisper'
-                        ? 'Whisper knows it. Run the updated Kaggle notebook once, or the server keeps listening for English. “Haan” / “nahi” answer an approval.'
-                        : '“Haan” / “nahi” (or “yes” / “no”) answer an approval.'}
-                </div>
-              </div>
+            <div className="field-help" style={{ marginTop: 14 }}>
+              Language: <strong>English</strong>. Speak your requests in English; “yes” / “no” answers an approval.
             </div>
             {(voice.engine === 'whisper' || openrouter) && (
               <div style={{ marginTop: 16 }}>

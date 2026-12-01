@@ -36,14 +36,13 @@ export function patientFrom(page: PatientPage, controls: { name?: string; contex
 }
 
 const NAMES_ONE = /^(?:please\s+)?(?:click|press|tap|go ?to|navigate to)\s+(?:on\s+)?(?:the\s+)?(.+)$/i;
-const NAMES_ONE_URDU = /^(.+?)\s+(?:(?:par|pe)\s+)?(?:click karo|dabao)$/i;
-const MORE_THAN_ONE = /\b(and|then|aur|phir|or|after|before|if|near|next to)\b|[,;:?]/i;
+const MORE_THAN_ONE = /\b(and|then|or|after|before|if|near|next to)\b|[,;:?]/i;
 
 /** The control a request names and nothing more: “click search button” → “search”. Null for anything else. */
 export function namedControl(request: string): string | null {
   if (kindOfTask(request).kind !== 'clicks') return null;
   const asked = request.trim().replace(/[.!]+$/, '');
-  const named = asked.match(NAMES_ONE)?.[1] ?? asked.match(NAMES_ONE_URDU)?.[1];
+  const named = asked.match(NAMES_ONE)?.[1];
   if (!named || MORE_THAN_ONE.test(named)) return null;
   const name = named.replace(/\s+(button|link|tab|icon|menu|page)$/i, '').trim();
   return name && name.length <= 40 ? name : null;

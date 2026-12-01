@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { VoiceSettings } from '@/shared/types/config';
 import { toAgentError } from '@/shared/utils/errors';
-import { browserSpeech, transcribe, type SpeechRecognitionLike } from '@/shared/voice/speech';
+import { browserSpeech, SPEECH_LANG, transcribe, type SpeechRecognitionLike } from '@/shared/voice/speech';
 import { stopSaying } from '@/shared/voice/say';
 import { ContinuousListener } from '../voice/listener';
 import { isFiller } from './useHandsFree';
@@ -112,7 +112,7 @@ export function useVoiceDialog(voice: VoiceSettings, onDone: (text: string) => v
       const Rec = browserSpeech();
       if (!Rec) return void fail('This Chrome has no speech recognition. Pick the speech server on the Voice page.');
       const rec: SpeechRecognitionLike = new Rec();
-      rec.lang = v.lang || 'en-US';
+      rec.lang = SPEECH_LANG;
       rec.continuous = true;
       rec.interimResults = true;
       let sure = '';

@@ -7,7 +7,7 @@ import { withListedDetails } from './llm/openRouterModels';
 import { normalizeConfig } from '@/shared/storage/configStore';
 
 describe('what a request is', () => {
-  it.each(['goto patients', 'click search button', 'goto patients and select arya STARK', 'open the inbox', 'patients kholo'])('%s: UI clicks', (request) => {
+  it.each(['goto patients', 'click search button', 'goto patients and select arya STARK', 'open the inbox'])('%s: UI clicks', (request) => {
     expect(kindOfTask(request).kind).toBe('clicks');
   });
 

@@ -2,7 +2,7 @@ import { GraduationCap, History, ListOrdered, Settings2, SquarePen, X } from 'lu
 import { parseVoiceCommand } from '@/shared/voice/commands';
 import { matchNavigation, navTargets } from '@/shared/voice/navigate';
 import { approvalQuestion, say } from '@/shared/voice/say';
-import { voiceReady } from '@/shared/voice/speech';
+import { SPEECH_LANG, voiceReady } from '@/shared/voice/speech';
 import { knowledgeBaseFor } from '@/agent/crawler/merge';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { sitesFor } from '@/agent/tools/registry';
@@ -112,7 +112,7 @@ export function SidePanel() {
 
   const voice = useVoice();
   const speak = (text: string) => {
-    if (voice.speak) void say(text, voice.lang);
+    if (voice.speak) void say(text, SPEECH_LANG);
   };
   /** The last request came by voice: its approval questions are asked aloud too. */
   const byVoice = useRef(false);
