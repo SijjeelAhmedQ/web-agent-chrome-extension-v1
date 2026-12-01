@@ -2153,8 +2153,9 @@ textarea.mono-area {
     height: 100%;
   }
 
+  /* Scrolls when the menu is taller than the window (it was visible and ran under the theme switch). */
   .sidebar-nav {
-    overflow: visible;
+    overflow-y: auto;
   }
 
   .content {
