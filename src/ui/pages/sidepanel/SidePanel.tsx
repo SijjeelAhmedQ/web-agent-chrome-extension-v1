@@ -46,6 +46,13 @@ export function SidePanel() {
   const canAct = agent.toolIds.some((t) => ['click', 'type'].includes(t));
   const multiAgent = new Set(turns.map((t) => t.agentId)).size > 1;
 
+  // This website has no knowledge base yet: offer to start the Knowledge Gather Agent on it — once per site, until dismissed.
+  const site = siteOf(tab.url);
+  const siteKb = knowledgeBaseFor(config, tab.url);
+  const hasKnowledge = !!siteKb && siteKb.entries.some((e) => e.enabled);
+  const [knowledgeDismissed, setKnowledgeDismissed] = useState('');
+  const offerKnowledge = !!site && !hasKnowledge && providers.length > 0 && siteMode !== 'blocked' && !tab.restricted && knowledgeDismissed !== site;
+
   // On a site with its own agents, the site's first agent takes over when you arrive there.
   const sitesHere = sitesFor(config, tab.url);
   const siteHere = sitesHere[0];
@@ -265,6 +272,13 @@ export function SidePanel() {
               hasModel={providers.length > 0}
               showSuggestions={settings.showSuggestions}
               canAct={canAct}
+              noKnowledge={offerKnowledge}
+              siteName={site}
+              onLearnSite={() => {
+                setKnowledgeDismissed('');
+                learn();
+              }}
+              onDismissKnowledge={() => setKnowledgeDismissed(site)}
               voiceHint={
                 voiceReady(voice)
                   ? voice.mode === 'handsfree' && voice.engine !== 'browser'

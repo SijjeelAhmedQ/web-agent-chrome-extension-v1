@@ -1,5 +1,5 @@
 import { Button, Select } from 'antd';
-import { ArrowUpRight, Laptop, Mic, Plug } from 'lucide-react';
+import { ArrowUpRight, BookOpen, Laptop, Mic, Plug } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { SUGGESTIONS } from '@/shared/constants/defaults';
 import { modelLabel } from '@/shared/constants/providers';
@@ -19,6 +19,11 @@ interface Props {
   /** Hands-free voice is set up: invite the user to just talk. */
   voiceHint?: string;
   onPick: (prompt: string, fill: boolean) => void;
+  /** This website has no knowledge base yet: offer to start the Knowledge Gather Agent on it. */
+  noKnowledge?: boolean;
+  siteName?: string;
+  onLearnSite?: () => void;
+  onDismissKnowledge?: () => void;
 }
 
 function greeting(now = new Date()): string {
@@ -89,7 +94,26 @@ function SetupCard() {
   );
 }
 
-export function EmptyState({ agent, hasModel, showSuggestions, canAct, voiceHint, onPick }: Props) {
+/** No knowledge base matches this website yet: offer to start the Knowledge Gather Agent on it, like a new user is offered a model. */
+function NoKnowledgeCard({ siteName, onLearn, onDismiss }: { siteName: string; onLearn: () => void; onDismiss: () => void }) {
+  return (
+    <div className="setup-card">
+      <div className="setup-icon" aria-hidden>
+        <BookOpen size={18} />
+      </div>
+      <div className="setup-title">No knowledge of {siteName} yet</div>
+      <p className="setup-text">The agent hasn’t learned this website. It can explore it now and build a knowledge base for it — sign in to the site first.</p>
+      <Button type="primary" block onClick={onLearn}>
+        Continue — start learning
+      </Button>
+      <button type="button" className="link-btn small setup-alt" onClick={onDismiss}>
+        Not now
+      </button>
+    </div>
+  );
+}
+
+export function EmptyState({ agent, hasModel, showSuggestions, canAct, voiceHint, onPick, noKnowledge, siteName, onLearnSite, onDismissKnowledge }: Props) {
   const isDefault = agent.id === 'agent-assistant';
   return (
     <div className="empty">
@@ -116,6 +140,8 @@ export function EmptyState({ agent, hasModel, showSuggestions, canAct, voiceHint
 
       {!hasModel ? (
         <SetupCard />
+      ) : noKnowledge && siteName && onLearnSite && onDismissKnowledge ? (
+        <NoKnowledgeCard siteName={siteName} onLearn={onLearnSite} onDismiss={onDismissKnowledge} />
       ) : (
         showSuggestions && (
           <ul className="suggestions" aria-label="Suggestions">
