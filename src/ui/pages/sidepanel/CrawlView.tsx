@@ -15,6 +15,7 @@ import { baseOfHost, type LearnMode, type useCrawler } from '../../hooks/useCraw
 import { openConfiguration } from '../../utils/navigation';
 import { MdImport, type UploadedFile } from './MdImport';
 import { WorkflowCheck } from './WorkflowCheck';
+import { coveragePercent, coverageSummary } from '@/shared/utils/maturity';
 
 type Crawler = ReturnType<typeof useCrawler>;
 
@@ -610,11 +611,14 @@ const KIND_ORDER: KnowledgeKind[] = ['navigation', 'page', 'workflow', 'rule'];
 function Coverage({ coverage }: { coverage: NonNullable<CrawlState['coverage']> }) {
   const [open, setOpen] = useState(false);
   const left = coverage.left.reduce((n, l) => n + l.names.length, 0);
+  // Of what it could click — those held back for safety counted apart.
+  const pct = coveragePercent(coverageSummary(coverage));
   return (
     <div className={`crawl-note crawl-coverage ${left ? 'warn' : ''}`}>
       <button type="button" className="crawl-coverage-head" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
         <span>
+          {pct !== null && <strong>Coverage {pct}% · </strong>}
           <strong>{coverage.clicked}</strong> controls clicked
           {coverage.known ? ` · ${coverage.known} the same as one already clicked` : ''}
           {left ? ` · ${left} left — see why` : ' · nothing left'}

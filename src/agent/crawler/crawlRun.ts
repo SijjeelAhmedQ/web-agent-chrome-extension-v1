@@ -12,7 +12,8 @@ import { contextWindowOf, resolveProvider } from '../runtime/agentRun';
 import { meteredClient } from '../runtime/costLog';
 import { saveCrawl, type SavedCrawl } from './savedCrawl';
 import { modelHelp, viewLine, type HelpPage, type HelpStep } from './modelHelp';
-import { addProposals, entryKey, hostOf, type ProposedEntry } from './merge';
+import { addProposals, entryKey, hostOf, OWN_RULE, type ProposedEntry } from './merge';
+import { genericTitle, gibberish, hasScreenWord, rowWords, withoutNames, withoutValues } from './generic';
 import { budgetFor, pagePrompt, parseWritten, sitePrompt, type PageCapture } from './prompts';
 import { controlNames, dangerOf, fullAccessDanger, isTestContact, mentionsProtected, mergedControls, dummyFor, exampleIn, fieldFormat, formName, isSameScreen, sampleValue, SENDS } from './risk';
 import { isLoginUrl, isLogoutUrl, normalizeUrl, pageOfScreen, sameSite, templateOf } from './urls';
@@ -239,6 +240,60 @@ const GENERIC_WORDS = new Set(['number', 'name', 'date', 'field', 'the', 'and', 
 
 /** Words of a message that reports a problem (not a field's help text). */
 export const ERROR_WORDS = /required|must|invalid|wrong|already|exist|duplicate|taken|unique|not valid|cannot|can't|enter|choose|select|missing|format|should|too (short|long)|at least|no more than|error|failed/i;
+/** An error that says a field must be given at all (not how): “required”, “Choose the provider”, “Please enter…”. */
+export const REQUIRED_WORDS = /required|left empty|marked required|\b(choose|select|enter|pick|provide|add)\b|missing|can(?:no|')t be (?:empty|blank)|must (?:be (?:given|filled|chosen|selected)|have)|is empty|at least one/i;
+
+const normTitleOf = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+/**
+ * A form's “required fields” rule: its fields (this crawl's, then an earlier crawl's it did not see again) and what the
+ * form or the server said when saved. '' when nothing is known.
+ */
+export function requiredFieldsText(form: string, fields: Map<string, string>, said: Iterable<string>, before?: string): string {
+  const lines = new Map(fields);
+  const saidLines = new Set([...said].map((s) => `- ${s}`));
+  if (before) {
+    let inSaid = false;
+    for (const l of before.split('\n')) {
+      if (/^What it said when saved/i.test(l)) inSaid = true;
+      const field = l.match(/^- "([^"]+)"/)?.[1];
+      if (field && !inSaid) {
+        if (!lines.has(field.toLowerCase())) lines.set(field.toLowerCase(), l);
+      } else if (inSaid && l.startsWith('- ') && saidLines.size < 12) saidLines.add(l);
+    }
+  }
+  if (!lines.size && !saidLines.size) return '';
+  const sorted = [...lines.values()].sort((a, b) => Number(b.includes('(required)')) - Number(a.includes('(required)')));
+  return [
+    `What “${form}” needs before it saves — from its * marks and what it said when the crawl saved it. Open the form to see its fields now (on every tab); this lists what saving showed.`,
+    ...(sorted.length ? ['Fields:', ...sorted] : []),
+    ...(saidLines.size ? ['What it said when saved:', ...saidLines] : []),
+  ].join('\n');
+}
+
+/**
+ * The record a page shows, when its address is one record's (“/practice-members/:id”) and its title or first heading
+ * is not the page's own kind — its name (“talha asghar”). '' for any other page.
+ */
+export function recordNameOf(p: Pick<PageCapture, 'template' | 'title' | 'headings' | 'url'>): string {
+  if (!/\/:\w+/.test(p.template || '')) return '';
+  const kind = templateName(p.template).toLowerCase();
+  // The first heading only: a document's title is mostly the site's own name (“OctansCare”).
+  const name = (p.headings[0] ?? '').split(/\s+[·|–—-]\s+/)[0].trim();
+  if (name && name.length <= 60 && !hasScreenWord(name) && !name.toLowerCase().includes(kind.replace(/s$/, '')) && name.split(/\s+/).length <= 5) return name;
+  return '';
+}
+
+/** A page's kind from its address pattern: “/practice-members/:id” → “Practice members”. */
+export function templateName(template: string): string {
+  const words = template
+    .split(/[?#]/)[0]
+    .split('/')
+    .filter((p) => p && !p.startsWith(':') && !/\d/.test(p))
+    .pop();
+  const name = (words ?? 'Page').replace(/[-_]+/g, ' ').trim();
+  return name ? name[0].toUpperCase() + name.slice(1) : 'Page';
+}
 
 /**
  * Another value in the same shape — letters stay letters (upper or lower), digits stay digits, the rest stays — for a
@@ -417,6 +472,16 @@ export class CrawlRun {
   private clickedNames = new Map<string, string>();
   /** Each form's field formats (form → field → line), written as a rule of its own at the end. */
   private formats = new Map<string, Map<string, string>>();
+  /**
+   * Each form's required fields (form → field → why: its * mark, the error an empty or test save showed) and what the
+   * form or the server said when it was saved — written by the code as one “<Form> — required fields” rule, the same
+   * title every crawl (the model wrote “… requirements” anew each time: 12 entries for one form).
+   */
+  private required = new Map<string, { fields: Map<string, string>; said: Set<string> }>();
+  /** Pop-ups (title|tab) where filling the form again did not bring a missing button back: not filled again for the next. */
+  private refillUseless = new Set<string>();
+  /** Words of the records the pages list (their table rows): a pop-up named only by them is one record's. */
+  private recordWords = new Set<string>();
   private skipAll = new Set<string>();
   /** Screens seen (title and headings without dates): one seen again is not a new page. */
   private screens = new Set<string>();
@@ -1119,6 +1184,9 @@ export class CrawlRun {
       // What the field takes, as it shows it (an example, a date pattern, coordinates) — kept for the form's rule.
       const format = fieldFormat(el);
       if (format) this.noteFormat(popup, capture, label, format, !!el.required);
+      // A field the form marks required (*): its rule lists it, whatever a save shows later.
+      // (Its label's own “*” counts: OctansCare's “First Name *” has no required attribute.)
+      if ((el.required || /\*\s*$/.test(label)) && (popup || capture.url)) this.noteRequired(this.formOf(popup, capture), label, 'marked required (*)', true);
       let acted = false;
       // Tick boxes, switches and radio buttons: only in a pop-up form (on a page they often save at once — settings,
       // a list's row selection), and not a table's “select all”.
@@ -1361,6 +1429,9 @@ export class CrawlRun {
     for (const e of snap.elements) {
       const r = rowOf(e);
       if (r && CLICKABLE.has(e.role)) rowKinds.set(r, `${rowKinds.get(r) ?? ''}|${rowKindOf(labelOf(e), e.context ?? '')}`);
+      // The records the list shows, by their words: a pop-up titled with them is one record's, not a form of its own.
+      const row = r ? e.context?.match(/“([^”]*)”/)?.[1] : undefined;
+      if (row && this.recordWords.size < 5000) for (const w of rowWords(row)) this.recordWords.add(w);
     }
     const firstOfKind = new Map<string, number>();
     for (const [r, kind] of [...rowKinds].sort((a, b) => a[0] - b[0])) if (!firstOfKind.has(kind)) firstOfKind.set(kind, r);
@@ -1712,7 +1783,7 @@ export class CrawlRun {
    */
   private async popupButtons(top: DialogInfo, inside: PageSnapshot, ownField: (e: ElementInfo) => boolean, capture: PageCapture, pageUrl: string, reopen: Reopen, depth: number, tab?: string) {
     const title = top.title || UNTITLED;
-    const form = formName(top.title, capture.title || pathOf(capture.url));
+    const form = this.formOf(top.title, capture);
     const tried = this.popupTried.get(title) ?? new Set<string>();
     this.popupTried.set(title, tried);
     const where = `${top.title} ${(top.fullText ?? top.text ?? '').slice(0, 3000)}`;
@@ -1764,12 +1835,16 @@ export class CrawlRun {
       const find = (c: typeof cur) => c?.inside.elements.find((e) => ownField(e) && labelOf(e) === label && e.role === b.role) ?? null;
       let now = find(cur);
       // One that shows only once the form is filled (“Search NHI” after an NHI, “Unselect “SMS”” after SMS): filled again.
-      if (!now && cur) {
+      // Once filling it again showed nothing new in this pop-up, not again: a button gone with the row it was in
+      // (“Edit policy” after “Remove”) had the 25-field drawer filled again for every one of them.
+      const refillKey = `${title}|${tab ?? ''}`;
+      if (!now && cur && !this.refillUseless.has(refillKey)) {
         const again = await reopen(true);
         if (again) {
           if (tab) await this.clickTab(tab);
           cur = { top: again.top, inside: (await this.read().catch(() => again.inside)) ?? again.inside };
           now = find(cur);
+          if (!now) this.refillUseless.add(refillKey);
         }
       }
       if (!cur || !now) {
@@ -2093,7 +2168,7 @@ export class CrawlRun {
   private notePageButton(capture: PageCapture, el: ElementInfo, outcome: string) {
     const label = labelOf(el);
     const frame = this.siteWide(label);
-    const form = frame ? 'Every page (header and side menu)' : `${formName('', capture.title || pathOf(capture.url))} page`;
+    const form = frame ? 'Every page (header and side menu)' : `${this.pageNameOf(capture)} page`;
     const name = rowOf(el) ? `${label} (in a row of the list)` : label;
     this.notePopupButton(form, name, outcome);
   }
@@ -2124,13 +2199,67 @@ export class CrawlRun {
 
   /** A field's format, under its form: the pop-up's own name (“New practice member”), or the page's. */
   private noteFormat(popup: string | undefined, capture: PageCapture, label: string, says: string, required: boolean) {
-    const form = formName(popup && popup !== UNTITLED ? popup : '', capture.title || pathOf(capture.url));
+    const form = this.formOf(popup, capture);
     const lines = this.formats.get(form) ?? new Map<string, string>();
     const name = label.replace(/\s*\*\s*$/, '').trim();
     // A field known only by a made-up id (“mantine-ul5hxrzr8”) says nothing to the agent.
     if (madeUpId(name)) return;
     lines.set(name.toLowerCase(), `- "${name}"${required ? ' (required)' : ''}: ${says}`);
     this.formats.set(form, lines);
+  }
+
+  /** Values the crawl made up itself (a name made unique, a code) — not the test values of the settings. */
+  private madeUpValues(): string[] {
+    const own = new Set([this.s.email, this.s.name, this.s.phone, this.s.text, this.s.password, this.s.number].map((v) => (v ?? '').trim().toLowerCase()));
+    // Only words it made up (“Ctdrqtg Gujn”): a code it typed is mostly the site's own example (“ZZZ0016”), which the
+    // knowledge must keep.
+    return [...this.typed].filter((v) => !own.has(v.toLowerCase()) && !/@/.test(v) && v.split(/\s+/).some(gibberish));
+  }
+
+  /** A page's name for the knowledge — the kind of page, never the record it shows (“talha asghar page”). */
+  private pageNameOf(capture: PageCapture): string {
+    const name = formName('', capture.title || pathOf(capture.url));
+    const g = genericTitle(name, { testValues: this.madeUpValues(), recordWords: this.recordWords });
+    return g.startsWith("A record's") ? `${templateName(capture.template || pathOf(capture.url))} — a record` : g;
+  }
+
+  /**
+   * Rules and workflows written already (the knowledge base's and this crawl's), for the page prompt: the model reuses
+   * a title instead of writing the same thing in new words. Not the crawl's own per-form rules — the code writes those.
+   */
+  private knownTitles(): string[] {
+    const all = [...(this.o.existing?.entries ?? []), ...this.state.proposals].filter((e) => (e.kind === 'rule' || e.kind === 'workflow') && !OWN_RULE.test(e.title)).map((e) => e.title.trim());
+    const rules = new Set([...(this.o.existing?.entries ?? []), ...this.state.proposals].filter((e) => e.kind === 'rule').map((e) => e.title.trim()));
+    // Rules first: they are what the model wrote again in new words.
+    return [...new Set(all)].sort((x, y) => Number(rules.has(y)) - Number(rules.has(x))).slice(0, 250);
+  }
+
+  /** A form's name for the knowledge: the pop-up's own name without the record it was opened for, else the page's. */
+  private formOf(popup: string | undefined, capture: PageCapture): string {
+    const page = this.pageNameOf(capture);
+    if (!popup || popup === UNTITLED) return page;
+    return genericTitle(formName(popup, page), { page, testValues: this.madeUpValues(), recordWords: this.recordWords });
+  }
+
+  /** A field a form requires (its * mark, or an error saying it is needed), or a rule it holds to, for its rule. */
+  private noteRequired(form: string, field: string, why: string, required = REQUIRED_WORDS.test(why)) {
+    const name = field.replace(/\s*\*\s*$/, '').replace(/\s+/g, ' ').trim();
+    if (!name || madeUpId(name) || name.length > 80) return;
+    const r = this.required.get(form) ?? { fields: new Map<string, string>(), said: new Set<string>() };
+    const had = r.fields.get(name.toLowerCase());
+    // A message the form gave says more than its * mark.
+    const line = `- "${name}"${required ? ' (required)' : ''}: ${withoutValues(why.replace(/\s+/g, ' ').trim(), this.madeUpValues(), 'a test value').slice(0, 200)}`;
+    if (!had || /marked required/.test(had)) r.fields.set(name.toLowerCase(), line);
+    this.required.set(form, r);
+  }
+
+  /** What a form or the server said when the form was saved (a message not tied to one field). */
+  private noteSaid(form: string, said: string) {
+    const text = withoutNames(withoutValues(said.replace(/\s+/g, ' ').trim(), this.madeUpValues(), 'a test value'), this.recordWords).slice(0, 300);
+    if (!text) return;
+    const r = this.required.get(form) ?? { fields: new Map<string, string>(), said: new Set<string>() };
+    if (r.said.size < 12) r.said.add(text);
+    this.required.set(form, r);
   }
 
   /** The text of the tab panel showing in the pop-up in front ('' when it has none). */
@@ -2280,8 +2409,11 @@ export class CrawlRun {
     this.noteApi(capture, calls.map(describeCall), `saving “${top.title}” empty`);
     const { dialogs } = await this.browser.send({ kind: 'dialogs', waitMs: 400 }).catch(() => ({ dialogs: [] as DialogInfo[] }));
     const still = dialogs.find((d) => d.title === top.title);
+    const form = this.formOf(top.title, capture);
+    for (const c of calls.filter((x) => !x.ok)) this.noteSaid(form, `The server refused it: ${c.answer}`);
     if (!still) {
       capture.dialogs.push(`Saving “${top.title}” empty (“${button.name}”): it closed — it saved with nothing filled in (a blank test record was added). Nothing in it is required.`);
+      this.noteSaid(form, 'It saved with nothing filled in: no field is required.');
       return true;
     }
     const found = await this.browser.send({ kind: 'formErrors', scope: top.title }).catch(() => ({ fields: [], messages: [] as string[] }));
@@ -2295,6 +2427,9 @@ export class CrawlRun {
       ...appeared,
       ...calls.filter((c) => !c.ok).map((c) => `the server: ${c.answer}`),
     ];
+    // Saved with nothing filled in: every field it complains about is required.
+    for (const f of found.fields) if (f.label) this.noteRequired(form, f.label, `saved empty, it said: “${f.error}”`, true);
+    for (const m of [...found.messages, ...said.filter((l) => ERROR_WORDS.test(l)), ...appeared]) this.noteSaid(form, `Saved empty, it said: “${m}”`);
     capture.dialogs.push(`Saving “${top.title}” empty (“${button.name}”): it stayed open${reasons.length ? ` — it said: ${[...new Set(reasons)].slice(0, 15).join(' | ')}` : ' — no message shown'}.`);
     return false;
   }
@@ -2350,6 +2485,7 @@ export class CrawlRun {
       const calls = await this.browser.apiCallsSince().catch(() => []);
       this.noteApi(capture, calls.map(describeCall), `saving “${top.title}”`);
       const refusals = calls.filter((c) => !c.ok).map((c) => c.answer);
+      for (const r of refusals) this.noteSaid(this.formOf(top.title, capture), `The server refused it: ${r}`);
       const appeared = [...(settled?.effect?.added ?? []).map((t) => t.trim()).filter((t) => t && t.length < 300), ...refusals];
       const { dialogs } = await this.browser.send({ kind: 'dialogs', waitMs: 400 }).catch(() => ({ dialogs: [] as DialogInfo[] }));
       // The form itself, by its title — another pop-up on screen after the save (a notice) is not the form still open.
@@ -2412,6 +2548,12 @@ export class CrawlRun {
         else if (e.required && !e.value?.trim() && !e.checked) fix.set(e.id, named || 'required, left empty');
         else if (named) fix.set(e.id, named);
       }
+      // What it asked for, field by field, for the form's “required fields” rule.
+      for (const [id, err] of fix) {
+        const e = byId.get(id);
+        if (e && err !== '(marked wrong)') this.noteRequired(this.formOf(top.title, capture), labelOf(e) || e.label || '', err);
+      }
+      for (const m of errs.messages) this.noteSaid(this.formOf(top.title, capture), `It said: “${m}”`);
       // The field it names is on another tab of the form (“That NHI is already on file…” with the save pressed on
       // “Tags”, the NHI on the first tab): the tabs looked through until it shows.
       if (!fix.size) {
@@ -2829,8 +2971,8 @@ export class CrawlRun {
       if (this.abort.signal.aborted) return;
       const page = this.writeQueue.shift();
       if (!page) return;
-      const written = await this.call(pagePrompt(page, this.budget), `Writing knowledge: ${page.title || pathOf(page.url)}`);
-      if (written) this.addWritten(written.entries, written.neverClick, page.url);
+      const written = await this.call(pagePrompt(page, this.budget, this.knownTitles()), `Writing knowledge: ${page.title || pathOf(page.url)}`);
+      if (written) this.addWritten(written.entries, written.neverClick, page.url, page);
       if (written) this.written.add(captureKey(page));
       this.set({ writing: { done: this.state.writing.done + 1, total: this.state.writing.total } });
     }
@@ -2845,8 +2987,22 @@ export class CrawlRun {
     if (written) this.addWritten(written.entries, written.neverClick, this.state.startUrl);
   }
 
-  private addWritten(entries: { kind: ProposedEntry['kind']; title: string; content: string; trigger?: string }[], never: string[], source: string) {
-    const proposals = addProposals(this.state.proposals, entries.map((e) => ({ ...e, source })), this.o.existing?.entries ?? []);
+  private addWritten(entries: { kind: ProposedEntry['kind']; title: string; content: string; trigger?: string }[], never: string[], source: string, page?: PageCapture) {
+    // Never the crawl's own test records (“Delete Ctdrqtg Gujn?”), nor the one record a page shows (“talha asghar
+    // page”): the knowledge is about the kinds of things, and names would go to the model with every call.
+    const madeUp = this.madeUpValues();
+    const record = page ? recordNameOf(page) : '';
+    const generic = record ? `${templateName(page!.template || pathOf(page!.url))} record` : '';
+    const clean = entries.map((e) => {
+      let title = withoutValues(e.title, madeUp, '').replace(/\s+/g, ' ').trim();
+      let content = withoutValues(e.content, madeUp, 'a test value');
+      if (record) {
+        title = withoutValues(title, [record], generic).replace(/\s+/g, ' ').trim();
+        content = withoutValues(content, [record], `the ${generic.toLowerCase()}`);
+      }
+      return { ...e, title: title || e.title, content, ...(e.trigger !== undefined ? { trigger: withoutValues(e.trigger, madeUp, 'a test value') } : {}) };
+    });
+    const proposals = addProposals(this.state.proposals, clean.map((e) => ({ ...e, source })), this.o.existing?.entries ?? []);
     const neverClick = [...this.state.neverClick];
     for (const n of never) if (!neverClick.some((x) => x.toLowerCase() === n.toLowerCase())) neverClick.push(n);
     this.set({ proposals, neverClick });
@@ -2879,6 +3035,12 @@ export class CrawlRun {
     }
     for (const [content, forms] of byContent) {
       entries.push({ kind: 'rule', title: `${forms.join(' / ')} — field formats`, content: `What these fields take (from the form's own examples and messages):\n${content}` });
+    }
+    // Each form's required fields, one rule per form under the same title every crawl — joined with what earlier
+    // crawls found (a field this crawl filled before saving shows no error, but it is still required).
+    for (const [form, r] of this.required) {
+      const content = requiredFieldsText(form, r.fields, r.said, this.o.existing?.entries.find((e) => e.kind === 'rule' && normTitleOf(e.title) === normTitleOf(`${form} — required fields`))?.content);
+      if (content) entries.push({ kind: 'rule', title: `${form} — required fields`, content });
     }
     // What each pop-up's buttons did, as the crawl saw them — written here, not left to the model (“Search NHI”
     // and “Save & Add More” never reached the knowledge).

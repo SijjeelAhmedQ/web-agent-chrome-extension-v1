@@ -1,0 +1,178 @@
+/**
+ * Names in the knowledge that are about the kind of thing, not one record. A pop-up's title often names the record it
+ * is for (“Invoice INV-000055”, “QR code — Mercedes Allen”, “Delete Ctdrqtg Gujn?”): each crawl wrote a new rule for
+ * it, the knowledge filled up with copies (11 “Invoice INV-… — what its buttons do”), and people's names went to the
+ * model with every call. Written by code — never left to the model.
+ */
+
+/**
+ * A record's number or code: “INV-000055”, “RCPT-45”, “FLOW1016A-Ngata”, “RVNC-1311”, “#13”, “2”, a uuid — not a form's
+ * own name with a short number in it (“ACC18 certificate”, “ACC45 claims”).
+ */
+const ID_TOKEN = /(?:^|(?<=[\s(—·:,]))(?:#\d+|\d+|[\w-]*\d{3,}[\w-]*|\w*\d\w*-[\w-]+|\w+-[\w-]*\d[\w-]*)(?=$|[\s)—·:,?.!])/g;
+/** A date or time in a title (“– 28/11/26 5:52 am”). */
+const DATE_TIME = /\b\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}\b|\b\d{1,2}:\d{2}\s*(?:am|pm)?\b/gi;
+/** Words that start a confirmation about one record: “Delete …?”, “Remove …?”, “Deregister …?”. */
+const CONFIRM = /^(delete|remove|deregister|retire|deactivate|activate|reactivate|archive|restore|revert|reverse|void|cancel|rebook|discard|write off|refund|approve|reject|decline)\b\s*(.*?)\s*\??$/i;
+/** What a confirmation's object starts with when it names a kind, not a record: “Delete this category?”. */
+const GENERIC_OBJECT = /^(this|these|the|a|an|all|selected|every|each|unsaved|draft)\b/i;
+
+/**
+ * A word a person did not write: “Ctdrqtg”, “Cehcywy” — four consonants in a row once English pairs (th, ng, ch…) are
+ * taken out (“lengths” is a word), a y twice between consonants, or no vowel at all. Words in capitals (“HTML”) are
+ * abbreviations, not made up.
+ */
+export function gibberish(word: string): boolean {
+  // The crawl's made-up names are capitalised like a name (“Ctdrqtg”); lower-case runs are file types and units (“xlsx”, “hrs”).
+  if (!/^[A-Z][a-z]{4,}$/.test(word)) return false;
+  const w = word.toLowerCase();
+  const bare = w.replace(/th|ch|sh|ng|ck|ph|wh|gh|rt|st|nt|ld|rk|rm|lf|mp|nd|ct|pt|xt|tw|tr|str|scr|spr|spl|thr|chr/g, 'a');
+  return /[bcdfghjklmnpqrstvwxz]{4,}/.test(bare) || /[^aeiouy]y[^aeiouy]y/.test(w) || !/[aeiouy]/.test(w);
+}
+
+/** Spaces and separators left over once words are taken out: “ACC claim — · Sheldon” → “ACC claim · Sheldon”. */
+const tidy = (s: string) => {
+  const sep = (w: string) => /^[—·:–-]$/.test(w);
+  const out: string[] = [];
+  for (const w of s.split(/\s+/).filter(Boolean)) {
+    if (sep(w) && (!out.length || sep(out[out.length - 1]))) continue;
+    out.push(w);
+  }
+  while (out.length && sep(out[out.length - 1])) out.pop();
+  return out.join(' ').replace(/^[—·:–-]+|[—·:–-]+$/g, '').trim();
+};
+
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+export interface GenericContext {
+  /** The page the pop-up is on (its own name, “Invoices”), for a title that is nothing but a record. */
+  page?: string;
+  /** Values the crawl typed itself (test names, codes made unique): never part of a title. */
+  testValues?: Iterable<string>;
+  /** Words of the records listed on the page (a table's rows): a title made only of these names one record. */
+  recordWords?: Set<string>;
+}
+
+/** Each typed test value taken out of `text` (whole words only), longest first. */
+export function withoutValues(text: string, values: Iterable<string>, put = ''): string {
+  const list = [...new Set([...values].map((v) => v.trim()).filter((v) => v.length >= 3 && /\p{L}/u.test(v)))].sort((a, b) => b.length - a.length);
+  let out = text;
+  for (const v of list) out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escape(v)}(?![\\p{L}\\p{N}])`, 'giu'), put);
+  return out;
+}
+
+/**
+ * A form's or pop-up's name without the record it was opened for: “Invoice INV-000055” → “Invoice”, “QR code — Mercedes
+ * Allen” → “QR code”, “Delete Ctdrqtg Gujn?” → “Delete — confirmation”, “Antony Keenan” (a member's drawer, the
+ * member's name only) → “Practice members — a record”. A title with no record in it comes back as it was.
+ */
+export function genericTitle(title: string, ctx: GenericContext = {}): string {
+  const original = title.replace(/\s+/g, ' ').trim();
+  if (!original) return original;
+  let t = withoutValues(original, ctx.testValues ?? [], ' ');
+  t = t.replace(DATE_TIME, ' ').replace(ID_TOKEN, ' ');
+  t = t
+    .split(' ')
+    .filter((w) => !gibberish(w.replace(/[^\p{L}]/gu, '')))
+    .join(' ');
+  t = tidy(t);
+  // “Delete <a record>?” — the verb is what the pop-up is; the record is not.
+  const confirm = original.match(CONFIRM);
+  if (confirm) {
+    const asked = tidy(confirm[2].replace(/\?$/, ''));
+    if (!asked) return original;
+    const left = tidy((t.match(CONFIRM)?.[2] ?? '').replace(/\?$/, ''));
+    const aboutKind = left === asked && (GENERIC_OBJECT.test(asked) || (!nameLike(asked, ctx.recordWords) && !recordOnly(asked, ctx.recordWords)));
+    if (aboutKind) return original;
+    return `${confirm[1][0].toUpperCase()}${confirm[1].slice(1).toLowerCase()} — confirmation`;
+  }
+  // “QR code — Mercedes Allen”, “Document Vault — Brian Dooley”: the part before the dash.
+  const parts = t.split(/\s+[—–·]\s+|\s+-\s+/).filter(Boolean);
+  if (parts.length > 1 && parts.slice(1).every((p) => nameLike(p, ctx.recordWords))) t = parts[0];
+  // What is left of a record's title once its code is gone (“Aroha FLOW1016A-Ngata” → “Aroha”): a name, not a screen.
+  // (“Journey — e459e660-…” is the Journey screen of one record: the part before a dash is the screen's name.)
+  const leftName = t !== original && !/\s[—–·-]\s/.test(original) && t.split(' ').length <= 2 && !t.split(' ').some((w) => COMMON.has(w.toLowerCase()));
+  if (!t || leftName || (t !== original && nameLike(t, ctx.recordWords)) || recordOnly(original, ctx.recordWords)) return ctx.page ? `${ctx.page} — a record's pop-up` : "A record's pop-up";
+  return t === original ? original : t;
+}
+
+/** Words that read as a person's or a record's name: two to four capitalised words, or the list's own row words. */
+function nameLike(s: string, recordWords?: Set<string>): boolean {
+  const words = s.split(/\s+/).filter(Boolean);
+  if (!words.length || words.length > 4) return false;
+  // “Dr talha asghar”: a title before a name, however it is written.
+  if (words.length >= 2 && /^(Dr|Mr|Mrs|Ms|Miss|Prof)\.?$/i.test(words[0])) return true;
+  // “sajeel ahmad”: a name typed in lower case — two or three plain words, none of a screen's own.
+  if (words.length >= 2 && words.length <= 3 && words.every((w) => /^\p{Ll}{2,}$/u.test(w)) && !words.some((w) => COMMON.has(w) || STOPWORDS.has(w))) return true;
+  if (recordWords?.size && words.every((w) => recordWords.has(w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')))) return true;
+  return words.length >= 2 && words.every((w) => /^(Dr|Mr|Mrs|Ms|Miss)\.?$/.test(w) || /^\p{Lu}\p{Ll}+(?:[-'’]\p{Lu}?\p{Ll}+)?$/u.test(w)) && !words.some((w) => COMMON.has(w.toLowerCase()));
+}
+
+/** A title made only of a listed record's words (its name in the list): the pop-up is that record's. */
+function recordOnly(title: string, recordWords?: Set<string>): boolean {
+  if (!recordWords?.size) return false;
+  const words = title
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((w) => w.length >= 2);
+  return words.length >= 1 && words.length <= 5 && words.every((w) => recordWords.has(w)) && !words.some((w) => COMMON.has(w));
+}
+
+/** Words of a screen's own name, never a person's (“Book Appointment”, “Issue Credit Note”, “Approval Required”). */
+const COMMON = new Set(
+  'add new edit create book booking appointment appointments issue credit note notes search send test message messages approval required request requests report reports invoice invoices payment payments receipt receipts claim claims member members practice provider providers patient patients user users team teams role roles settings details profile record records document documents vault form forms import export upload download filter filters view list table calendar schedule diary task tasks referral referrals item items code codes category categories service services resource resources station stations wing wings holiday holidays leave template templates policy policies insurance summary overview dashboard history audit log logs online demo qr link links care plan plans exam treatment new open close confirm confirmation unsaved changes'.split(
+    ' ',
+  ),
+);
+
+/** The words of a table row's text, for `recordWords` (a word of the screen's own language is not a record's). */
+export function rowWords(rowText: string): string[] {
+  return rowText
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((w) => w.length >= 2 && !COMMON.has(w) && !/^\d+$/.test(w));
+}
+
+/** Text that holds a word of a screen's own language (“Dashboard”, “Edit profile”) — not only a record's name. */
+export const hasScreenWord = (s: string) =>
+  s
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .some((w) => COMMON.has(w) || ['dashboard', 'home', 'overview', 'details', 'detail', 'page', 'settings', 'information'].includes(w));
+
+/** Small words of a sentence — never part of a name. */
+const STOPWORDS = new Set('a an the this that these those of for to in on at by with and or not no is are was be it its your my our their all any each every some one more most other new old'.split(' '));
+
+/**
+ * People's and records' names out of a message the site showed (“That NHI is already on file for Jordan Taylor.”):
+ * the words after “for / of / by / to” that read as a name, and any run of the listed records' own words.
+ */
+export function withoutNames(text: string, recordWords?: Set<string>): string {
+  let out = text.replace(/\b(for|of|by|to|with)\s+((?:\p{Lu}[\p{L}\d'’-]*)(?:\s+\p{Lu}?[\p{L}\d'’-]*\d[\p{L}\d'’-]*|\s+\p{Lu}[\p{L}\d'’-]*){0,3})(?=\s*(?:[.,;:!?)]|$))/gu, (m, word: string, name: string) =>
+    COMMON.has(name.toLowerCase()) || name.split(/\s+/).some((w) => COMMON.has(w.toLowerCase())) ? m : `${word} <name>`,
+  );
+  if (recordWords?.size) {
+    // Two or more listed words in a row are one record's name.
+    const parts = out.split(/(\s+)/);
+    const isRec = (w: string) => !!w.trim() && recordWords.has(w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''));
+    const kept: string[] = [];
+    for (let i = 0; i < parts.length; ) {
+      let j = i;
+      let n = 0;
+      while (j < parts.length && (isRec(parts[j]) || (/^\s+$/.test(parts[j]) && j + 1 < parts.length && isRec(parts[j + 1]) && n > 0))) {
+        if (parts[j].trim()) n++;
+        j++;
+      }
+      if (n >= 2) {
+        const tail = parts.slice(i, j).join('').match(/[^\p{L}\p{N}]+$/u)?.[0] ?? '';
+        kept.push(`<name>${tail}`);
+        i = j;
+      } else {
+        kept.push(parts[i]);
+        i++;
+      }
+    }
+    out = kept.join('');
+  }
+  return out;
+}

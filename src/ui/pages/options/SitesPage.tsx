@@ -22,6 +22,8 @@ import { useActionModels } from '../../hooks/useModelList';
 import { FitList, SectionGroup } from './layout';
 import { CrawlerSettingsSection, ImportKnowledgeButton } from './KnowledgeBasesPage';
 import { normalizeKnowledgeBase } from '@/shared/storage/configStore';
+import { KnowledgeCleanupButton } from './KnowledgeCleanup';
+import { MaturityPill, MaturityTiles } from './Maturity';
 
 export const KIND_ICON: Record<KnowledgeKind, typeof Compass> = { rule: ShieldCheck, navigation: Compass, page: FileText, workflow: ListOrdered };
 export const KIND_HELP: Record<KnowledgeKind, string> = {
@@ -192,6 +194,7 @@ export function SitesPage() {
               </span>
               <span className="list-side" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
                 {site.agentIds.length > 0 && <AvatarStack agents={agents.filter((a) => site.agentIds.includes(a.id))} max={3} />}
+                <MaturityPill sites={site.sites} kb={learnedFor(knowledgeBases, site)} />
                 <span className="pill">
                   <BookOpen size={11} /> {learnedFor(knowledgeBases, site)?.entries.length ?? site.knowledge.length}
                 </span>
@@ -404,6 +407,7 @@ function KnowledgeTab({ site }: { site: SiteProfile }) {
 
   return (
     <>
+      {site.sites.length > 0 && <MaturityTiles sites={site.sites} kb={learned} />}
       {learned && (
         <div className="inline-note kb-summary">
           <span>
@@ -411,9 +415,12 @@ function KnowledgeTab({ site }: { site: SiteProfile }) {
             {learned.pages.length ? `, ${learned.pages.length} pages learned, last crawl ${learned.lastCrawlAt ? new Date(learned.lastCrawlAt).toLocaleDateString() : '—'}` : ''}. A crawl never changes the ones written by hand.
             {!learned.enabled && ' Switched off: the agent doesn’t use it.'}
           </span>
-          <Button size="small" icon={<BookOpen size={13} />} onClick={() => navigate(`/knowledge/${learned.id}`)}>
-            Pages and export
-          </Button>
+          <span className="kb-summary-actions">
+            <KnowledgeCleanupButton kb={learned} />
+            <Button size="small" icon={<BookOpen size={13} />} onClick={() => navigate(`/knowledge/${learned.id}`)}>
+              Pages and export
+            </Button>
+          </span>
         </div>
       )}
       <div className="tab-toolbar">

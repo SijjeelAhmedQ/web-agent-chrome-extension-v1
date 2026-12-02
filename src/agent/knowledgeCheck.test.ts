@@ -1,0 +1,71 @@
+import { describe, expect, it } from 'vitest';
+import { checkRequest, isCheckRequest, joinChecks, knowledgeScore, parseVerdict, pickForCheck } from './crawler/knowledgeCheck';
+import { pagePrompt } from './crawler/prompts';
+import type { KnowledgeEntry, KnowledgeKind } from '@/shared/types/config';
+
+const e = (id: string, kind: KnowledgeKind, title: string, extra: Partial<KnowledgeEntry> = {}): KnowledgeEntry => ({ id, kind, title, content: 'x', enabled: true, createdAt: 1, updatedAt: 1, ...extra });
+
+describe('knowledge check', () => {
+  it('is asked for in plain words', () => {
+    for (const t of ['check this site’s knowledge'.replace('’', "'"), 'check the knowledge', 'Test the knowledge of this site', 'verify knowledge']) expect(isCheckRequest(t)).toBe(true);
+    expect(isCheckRequest('check the invoices')).toBe(false);
+  });
+
+  it('picks by kind, never a workflow that changes things, oldest checked first', () => {
+    const entries = [
+      ...[1, 2, 3, 4].map((n) => e(`n${n}`, 'navigation', `How to reach P${n}`)),
+      ...[1, 2, 3, 4].map((n) => e(`p${n}`, 'page', `P${n} page`)),
+      e('r1', 'rule', 'Switches save at once'),
+      e('r2', 'rule', 'Controls that change data'),
+      e('w1', 'workflow', 'Find a practice member', { trigger: 'find jane' }),
+      e('w2', 'workflow', 'Add a holiday', { trigger: 'add a holiday' }),
+      e('off', 'page', 'Off page', { enabled: false }),
+    ];
+    const picked = pickForCheck(entries, { at: 5, items: [{ entryId: 'n1', title: '', kind: 'navigation', verdict: 'correct', note: '', at: 5 }] });
+    const ids = picked.map((x) => x.id);
+    expect(ids).toHaveLength(10);
+    expect(ids).not.toContain('w2');
+    expect(ids).not.toContain('r2');
+    expect(ids).not.toContain('off');
+    expect(ids.slice(0, 3)).not.toContain('n1');
+  });
+
+  it('asks to look only and to end with a verdict', () => {
+    const r = checkRequest(e('x', 'rule', 'New practice member — required fields'));
+    expect(r).toMatch(/never save/);
+    expect(r).toMatch(/VERDICT: CORRECT/);
+  });
+
+  it('reads the verdict', () => {
+    expect(parseVerdict('All there.\nVERDICT: CORRECT')).toEqual({ verdict: 'correct', note: 'All there.' });
+    expect(parseVerdict('VERDICT: PARTLY — the Export button is gone')).toEqual({ verdict: 'partly', note: 'the Export button is gone' });
+    expect(parseVerdict('**VERDICT: WRONG** - no such menu').verdict).toBe('wrong');
+    expect(parseVerdict('I could not tell').verdict).toBe('unclear');
+    expect(parseVerdict('VERDICT: UNCHECKED — the page showed nothing')).toEqual({ verdict: 'unclear', note: 'the page showed nothing' });
+  });
+
+  it('scores over every entry checked, newest verdict each', () => {
+    const before = { at: 1, items: [{ entryId: 'a', title: 'a', kind: 'page' as const, verdict: 'wrong' as const, note: '' }, { entryId: 'gone', title: 'g', kind: 'page' as const, verdict: 'correct' as const, note: '' }] };
+    const joined = joinChecks(before, [{ entryId: 'a', title: 'a', kind: 'page', verdict: 'correct', note: '' }, { entryId: 'b', title: 'b', kind: 'page', verdict: 'partly', note: '' }, { entryId: 'c', title: 'c', kind: 'page', verdict: 'unclear', note: '' }], [{ id: 'a' }, { id: 'b' }, { id: 'c' }], 9);
+    expect(joined.items.map((i) => i.entryId).sort()).toEqual(['a', 'b', 'c']);
+    expect(knowledgeScore(joined)).toBe(75);
+    expect(knowledgeScore(undefined)).toBeNull();
+  });
+
+  it('shows the model the titles it should write under again', () => {
+    const p = pagePrompt({ url: 'https://x/', title: 'X', template: '/', headings: [], text: '', controls: [], fields: [], clicks: [], dialogs: [] }, 8000, ['Sidebar navigation']);
+    expect(String(p[1].content)).toContain('- Sidebar navigation');
+    expect(String(pagePrompt({ url: 'https://x/', title: 'X', template: '/', headings: [], text: '', controls: [], fields: [], clicks: [], dialogs: [] }, 8000)[1].content)).not.toContain('already');
+  });
+});
+
+describe('fixing an entry', () => {
+  it('asks for the whole entry between markers, and reads it back', async () => {
+    const { fixRequest, parseFixed } = await import('./crawler/knowledgeCheck');
+    const r = fixRequest(e('t', 'rule', 'New tag — what its buttons do'), 'the form also requires Category *');
+    expect(r).toContain('requires Category *');
+    expect(r).toContain('<<<ENTRY');
+    expect(parseFixed('Looked.\n<<<ENTRY\n- "Name" (required)\n- "Category" (required)\nENTRY>>>\nDone.')).toBe('- "Name" (required)\n- "Category" (required)');
+    expect(parseFixed('no markers here')).toBeNull();
+  });
+});

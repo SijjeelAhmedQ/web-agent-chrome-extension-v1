@@ -55,11 +55,20 @@ export function sameTopic(a: string, b: string): boolean {
   return both / (x.size + y.size - both) >= 0.75;
 }
 
-/** Lines of `extra` that `base` does not have yet, appended to it. */
-function joinContent(base: string, extra: string): string {
+/** Longest an entry grows by joining (one page's entry reached 13,190 characters, crawl after crawl). */
+export const MAX_ENTRY = 4000;
+
+/** Lines of `extra` that `base` does not have yet, appended to it — while it stays under MAX_ENTRY. */
+export function joinContent(base: string, extra: string, max = MAX_ENTRY): string {
   const have = new Set(base.split('\n').map((l) => l.trim().toLowerCase()).filter(Boolean));
-  const add = extra.split('\n').filter((l) => l.trim() && !have.has(l.trim().toLowerCase()));
-  return add.length ? `${base.trim()}\n${add.join('\n')}` : base;
+  let out = base.trim();
+  for (const l of extra.split('\n')) {
+    if (!l.trim() || have.has(l.trim().toLowerCase())) continue;
+    if (out.length + l.length + 1 > max) break;
+    out += `\n${l}`;
+    have.add(l.trim().toLowerCase());
+  }
+  return out;
 }
 
 /**
@@ -67,13 +76,25 @@ function joinContent(base: string, extra: string): string {
  * have). Marks which ones update an entry of the knowledge base.
  */
 /** A rule the crawl writes itself, one per form or page. */
-const OWN_RULE = /\s[—-]\s(what its buttons do|field formats)\s*$/i;
+export const OWN_RULE = /\s[—-]\s(what its buttons do|field formats|required fields)\s*$/i;
+
+/**
+ * A rule the model titled as a form's requirements (“New practice member requirements”, “Required fields for practice
+ * members”): the crawl writes each form's “— required fields” rule itself, so the model's is not kept as one more.
+ */
+export const MODEL_REQUIREMENTS = /\brequirements?\b|\brequired fields?\b/i;
 
 export function addProposals(list: ProposedEntry[], incoming: Omit<ProposedEntry, 'id' | 'selected' | 'update'>[], existing: KnowledgeEntry[] = []): ProposedEntry[] {
   const out = [...list];
   const have = new Set(existing.map((e) => entryKey(e.kind, e.title)));
-  for (const p of incoming) {
-    if (!p.title.trim() || !p.content.trim()) continue;
+  for (const raw of incoming) {
+    if (!raw.title.trim() || !raw.content.trim()) continue;
+    // The model's own “… requirements” rule: the code's “<Form> — required fields” is the one kept.
+    if (raw.kind === 'rule' && !OWN_RULE.test(raw.title) && MODEL_REQUIREMENTS.test(raw.title)) continue;
+    // The same topic as an entry the knowledge base has (“Practice members page” and “Practice member list page”):
+    // that entry is updated, under its own title — not one more added.
+    const known = OWN_RULE.test(raw.title) || have.has(entryKey(raw.kind, raw.title)) ? undefined : existing.find((e) => e.kind === raw.kind && !OWN_RULE.test(e.title) && sameTopic(e.title, raw.title));
+    const p = known ? { ...raw, title: known.title } : raw;
     const key = entryKey(p.kind, p.title);
     // The crawl's own per-form rules (“Edit practice member — what its buttons do”) go by their exact title: by words
     // alone they read as the page's (“Practice members page — what its buttons do”) and were joined into it.

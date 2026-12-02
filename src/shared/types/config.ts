@@ -253,8 +253,41 @@ export interface KnowledgeBase {
   /** What the crawl's model worked out where the crawler's code got stuck: the next crawl's code does it itself. */
   crawlHints?: CrawlHint[];
   lastCrawlAt?: number;
+  /** How much of the site the last crawl clicked — for its Coverage %. */
+  coverage?: CoverageSummary;
+  /** The last knowledge check: entries tried on the live site — for its Knowledge correct %. */
+  check?: KnowledgeCheck;
   createdAt: number;
   updatedAt: number;
+}
+
+/** One entry tried on the live site: still right, partly, wrong — or no verdict given. */
+export interface KnowledgeCheckItem {
+  entryId: string;
+  title: string;
+  kind: KnowledgeKind;
+  verdict: 'correct' | 'partly' | 'wrong' | 'unclear';
+  note: string;
+  cost?: number;
+  /** When it was checked. */
+  at?: number;
+}
+
+export interface KnowledgeCheck {
+  at: number;
+  items: KnowledgeCheckItem[];
+}
+
+/** A crawl's coverage in counts: controls seen, clicked, known from one clicked elsewhere, held back for safety, missed. */
+export interface CoverageSummary {
+  seen: number;
+  clicked: number;
+  known: number;
+  /** Left alone on purpose: deletes, sends, signs out, needs the user's OK. */
+  held: number;
+  /** Left for another reason: a limit, a pop-up that would not open again. */
+  missed: number;
+  at: number;
 }
 
 /**

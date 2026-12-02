@@ -94,6 +94,12 @@ export function buildSystemPrompt(ctx: PromptContext): string {
         ]),
     // A form's Location got coordinates the user never gave; a member got a made-up phone number.
     `- Never make up a value the user didn’t give (names, phone numbers, dates, addresses, coordinates, IDs). When the request is ambiguous or a value you need is missing — a required field, which of several records — ${has('ask_user') && !small ? 'call ask_user: the task waits for the answer and goes on' : 'ask the user a short question'}. A field that isn’t required and wasn’t given stays empty.`,
+    // Asked “what is required to add a practice member?”, the agent answered from knowledge alone and missed Provider.
+    ...(small || !canAct
+      ? []
+      : [
+          `- Asked which fields a form needs (or before filling one): open the form on the site and read it — every field marked * or required, on every tab of it — then add what the site's knowledge says its save requires (a "— required fields" rule: choices, formats, values that must be unique). Answer with the complete list. Opening it only to read is fine; close it with Cancel or × and never save it unless asked. When filling a form, find every required value the user didn't give first and ask for all of them in ONE question${has('ask_user') ? ' (one ask_user)' : ''}, not one by one.`,
+        ]),
   );
   if (canAct) {
     lines.push(

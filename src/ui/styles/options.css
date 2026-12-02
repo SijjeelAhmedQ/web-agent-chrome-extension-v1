@@ -2793,3 +2793,93 @@ textarea.mono-area {
 .acc-toggle:focus:not(:focus-visible) {
   outline: none;
 }
+
+/* Knowledge clean-up */
+.cleanup-intro ul {
+  margin: 10px 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.cleanup-progress {
+  display: grid;
+  gap: 8px;
+  padding: 8px 0;
+}
+.cleanup-result {
+  display: grid;
+  gap: 10px;
+}
+.cleanup-list {
+  max-height: min(52vh, 460px);
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.cleanup-row {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+.cleanup-row:last-child {
+  border-bottom: 0;
+}
+.cleanup-row .pill {
+  flex: none;
+}
+.cleanup-main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.kb-summary-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+/* Maturity: measured numbers of a site's agent */
+.maturity {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.maturity-tile {
+  display: grid;
+  gap: 2px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.maturity-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.maturity-value {
+  font-size: 24px;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+.maturity-value.is-good {
+  color: var(--success);
+}
+.maturity-value.is-fair {
+  color: var(--warning);
+}
+.maturity-value.is-low {
+  color: var(--danger);
+}
+.maturity-detail {
+  font-size: 12px;
+  color: var(--text-secondary);
+}

@@ -1,0 +1,210 @@
+import { describe, expect, it } from 'vitest';
+import { cleanByCode, cleanWithModel, requiredTitle, withoutGibberish } from './crawler/cleanup';
+import { recordNameOf, requiredFieldsText, templateName } from './crawler/crawlRun';
+import { genericTitle, gibberish, withoutValues } from './crawler/generic';
+import { addProposals, joinContent, MAX_ENTRY } from './crawler/merge';
+import type { KnowledgeEntry } from '@/shared/types/config';
+import type { ChatRequest, LlmClient } from './llm/types';
+
+const entry = (id: string, title: string, content: string, extra: Partial<KnowledgeEntry> = {}): KnowledgeEntry => ({ id, kind: 'rule', title, content, enabled: true, createdAt: 1, updatedAt: 1, source: 'crawl', ...extra });
+
+describe('generic names', () => {
+  it('takes the record out of a pop-up title', () => {
+    expect(genericTitle('Invoice INV-000055')).toBe('Invoice');
+    expect(genericTitle('QR code — Mercedes Allen')).toBe('QR code');
+    expect(genericTitle('Journey — e459e660-4209-4de3-82b6-dd342f6f6fe1')).toBe('Journey');
+    expect(genericTitle('#13 Student CP Activity Report')).toBe('Student CP Activity Report');
+    expect(genericTitle('Delete Ctdrqtg Gujn?')).toBe('Delete — confirmation');
+    expect(genericTitle('Deregister Dr talha asghar?')).toBe('Deregister — confirmation');
+    expect(genericTitle('Reverse RCPT-000045')).toBe('Reverse — confirmation');
+    expect(genericTitle('Aroha FLOW1016A-Ngata', { page: 'Practice members' })).toBe("Practice members — a record's pop-up");
+  });
+
+  it('leaves a form’s own name as it is', () => {
+    for (const t of ['New practice member', 'Book Appointment', 'ACC18 Medical Certificate', 'Delete this category?', 'Delete wing?', 'Approval Required', 'Send Test Message', 'NHI Search', 'Edit practice member'])
+      expect(genericTitle(t)).toBe(t);
+  });
+
+  it('knows a record by the words of the list’s rows', () => {
+    expect(genericTitle('Antony Keenan', { page: 'Practice members', recordWords: new Set(['antony', 'keenan', 'active']) })).toBe("Practice members — a record's pop-up");
+  });
+
+  it('takes the crawl’s own typed values out', () => {
+    expect(genericTitle('Edit Qzkp Wing', { testValues: ['Qzkp'] })).toBe('Edit Wing');
+    expect(withoutValues('Delete Qzkp Mwx?', ['Qzkp Mwx'], 'a test value')).toBe('Delete a test value?');
+  });
+
+  it('tells made-up words from real ones', () => {
+    expect(gibberish('Ctdrqtg')).toBe(true);
+    expect(gibberish('Cehcywy')).toBe(true);
+    for (const w of ['Lengths', 'Strengths', 'Rhythm', 'Ctrl', 'https', 'xlsx', 'Search', 'Practice', 'Christchurch']) expect(gibberish(w)).toBe(false);
+    expect(withoutGibberish('Removes “Ctdrqtg Gujn” from the list')).toBe('Removes “a test value” from the list');
+  });
+
+  it('names a page by its address, not the record it shows', () => {
+    expect(templateName('/practice-members/:id')).toBe('Practice members');
+    expect(recordNameOf({ template: '/practice-members/:id', title: 'OctansCare', headings: ['talha asghar'], url: '' })).toBe('talha asghar');
+    expect(recordNameOf({ template: '/practice-members/:id', title: 'OctansCare', headings: ['Practice member details'], url: '' })).toBe('');
+    expect(recordNameOf({ template: '/practice-members', title: 'x', headings: ['jane doe'], url: '' })).toBe('');
+  });
+});
+
+describe('a form’s required fields rule', () => {
+  it('lists required fields first and keeps what earlier crawls found', () => {
+    const before = ['intro', 'Fields:', '- "Provider" (required): saved empty, it said: “Choose the practice member\'s provider”', '- "NHI": "NHI already exists"', 'What it said when saved:', '- The server refused it: NHI already exists'].join('\n');
+    const text = requiredFieldsText('New practice member', new Map([['first name', '- "First name" (required): marked required (*)'], ['nhi', '- "NHI": It said “Invalid NHI”']]), ['It said: “Please fix the errors”'], before);
+    expect(text).toContain('“New practice member”');
+    expect(text).toContain('- "Provider" (required)');
+    expect(text).toContain('- "First name" (required)');
+    expect(text).toContain('Invalid NHI');
+    expect(text).not.toContain('"NHI already exists"\n');
+    expect(text).toContain('- The server refused it: NHI already exists');
+    expect(text.indexOf('"First name"')).toBeLessThan(text.indexOf('"NHI"'));
+  });
+
+  it('is empty when nothing is known', () => {
+    expect(requiredFieldsText('X', new Map(), [])).toBe('');
+  });
+});
+
+describe('a crawl updates, it does not add', () => {
+  it('drops the model’s own requirements rules — the code writes them', () => {
+    const out = addProposals([], [
+      { kind: 'rule', title: 'New practice member requirements', content: 'NHI required', source: '/a' },
+      { kind: 'rule', title: 'Required fields for practice members', content: 'Provider', source: '/a' },
+      { kind: 'rule', title: 'New practice member — required fields', content: '- "NHI" (required)', source: '/a' },
+    ]);
+    expect(out.map((p) => p.title)).toEqual(['New practice member — required fields']);
+  });
+
+  it('writes into the entry the knowledge base has on the same topic, under its title', () => {
+    const existing = [entry('kb_1', 'Practice members page', 'old', { kind: 'page' })];
+    const out = addProposals([], [{ kind: 'page', title: 'Practice member page', content: 'new', source: '/a' }], existing);
+    expect(out[0].title).toBe('Practice members page');
+    expect(out[0].update).toBe(true);
+  });
+
+  it('stops joining at the longest an entry may be', () => {
+    const long = 'x'.repeat(MAX_ENTRY - 10);
+    expect(joinContent(long, 'a new line that does not fit').length).toBeLessThanOrEqual(MAX_ENTRY);
+  });
+});
+
+describe('clean-up titles and groups', () => {
+  it('names a form’s requirements the way the crawl does', () => {
+    expect(requiredTitle('Void invoice requirements')).toBe('Void invoice — required fields');
+    expect(requiredTitle('Void invoice — requirements')).toBe('Void invoice — required fields');
+    expect(requiredTitle('Practice member form — required fields and rules')).toBe('Practice member form — required fields');
+    expect(requiredTitle('Required fields for practice members')).toBe('Practice members — required fields');
+    expect(requiredTitle('New practice member — required fields')).toBe('New practice member — required fields');
+    expect(requiredTitle('Switches save at once')).toBe('Switches save at once');
+  });
+
+  it('never changes an entry from before entries had a source, and leaves out a group member about another form', async () => {
+    const entries = [
+      entry('a', 'New invoice requirements', 'Lines required'),
+      entry('b', 'Invoice requirements', 'Payer required'),
+      entry('c', 'Insurance policy requirements', 'Policy number required'),
+      entry('old', 'Practice member form — Location, tabs and tags', 'the user’s', { source: undefined }),
+    ];
+    const seen: string[] = [];
+    let mixed = false;
+    const client: LlmClient = {
+      listModels: async () => [],
+      async chat(req: ChatRequest) {
+        const user = String(req.messages[1].content);
+        if (/grouping/.test(req.purpose ?? '')) {
+          seen.push(user);
+          return { content: JSON.stringify({ groups: [{ ids: ['a', 'b', 'c', 'old'], title: 'Invoice form — requirements' }], records: [], junk: [], names: [] }), toolCalls: [] } as never;
+        }
+        if (/Policy number/.test(user) && /Lines required/.test(user)) mixed = true;
+        return { content: JSON.stringify({ content: 'What this form needs before it saves.' }), toolCalls: [] } as never;
+      },
+    };
+    const r = await cleanWithModel(entries, { client, model: 'm' }, undefined, 9);
+    expect(seen[0]).not.toContain('old |');
+    expect(mixed).toBe(false);
+    expect(r.entries.map((e) => e.title)).toEqual(['Invoice form — required fields', 'Insurance policy — required fields', 'Practice member form — Location, tabs and tags']);
+    expect(r.entries[2]).toBe(entries[3]);
+  });
+});
+
+describe('clean-up', () => {
+  it('joins a pop-up’s rule kept once per record, and never touches the user’s entries', () => {
+    const entries = [
+      entry('a', 'Invoice INV-000055 — what its buttons do', 'What each button of “Invoice INV-000055” did when the crawl tried it:\n- “Print”: opens a print view\n- “Email”: asks first', { updatedAt: 1 }),
+      entry('b', 'Invoice INV-000056 — what its buttons do', 'What each button of “Invoice INV-000056” did when the crawl tried it:\n- “Print”: opens a PDF\n- “Void”: asks first', { updatedAt: 2 }),
+      entry('c', 'Delete Ctdrqtg Gujn? — what its buttons do', 'What each button of “Delete Ctdrqtg Gujn?” did:\n- “Delete”: deleted Ctdrqtg Gujn', { updatedAt: 3 }),
+      entry('h', 'Invoice INV-000001 — what its buttons do', 'mine', { source: 'hand' }),
+    ];
+    const r = cleanByCode(entries, 99);
+    expect(r.entries.map((e) => e.title)).toEqual(['Invoice — what its buttons do', 'Delete — confirmation — what its buttons do', 'Invoice INV-000001 — what its buttons do']);
+    const inv = r.entries[0];
+    expect(inv.content).toContain('“Invoice”');
+    expect(inv.content).toContain('- “Print”: opens a PDF');
+    expect(inv.content).toContain('- “Email”');
+    expect(inv.content).toContain('- “Void”');
+    expect(r.entries[1].content).not.toMatch(/Ctdrqtg/);
+    expect(r.entries[2]).toBe(entries[3]);
+    expect(r.changes.some((c) => c.what === 'merged' && c.title === 'Invoice — what its buttons do')).toBe(true);
+  });
+
+  it('merges the model’s groups, makes record entries general and takes names out', async () => {
+    const entries = [
+      entry('r1', 'Practice member requirements', 'NHI required', { updatedAt: 1 }),
+      entry('r2', 'New practice member requirements', 'Provider required for talha asghar', { updatedAt: 2 }),
+      entry('p1', 'talha asghar page', 'Shows talha asghar details', { kind: 'page' }),
+      entry('j1', 'Wing Cehcywy Upkd', 'test wing', {}),
+      entry('m1', 'Practice member form requirements', 'the user’s', { source: 'md' }),
+    ];
+    const calls: string[] = [];
+    const client: LlmClient = {
+      listModels: async () => [],
+      async chat(req: ChatRequest) {
+        const user = String(req.messages[1].content);
+        calls.push(req.purpose ?? '');
+        if (/grouping rule/.test(req.purpose ?? ''))
+          return { content: JSON.stringify({ groups: [{ ids: ['r1', 'r2', 'm1'], title: 'New practice member — required fields', user: 'Practice member form requirements' }], records: [], junk: [{ id: 'j1', why: 'test wing' }], names: ['talha asghar'] }), toolCalls: [] } as never;
+        if (/grouping page/.test(req.purpose ?? '')) return { content: JSON.stringify({ groups: [], records: [{ id: 'p1', title: 'Practice member record page' }], junk: [], names: [] }), toolCalls: [] } as never;
+        if (/required fields/.test(user)) {
+          expect(user).toContain("The user's own entry");
+          return { content: JSON.stringify({ title: 'x', content: 'NHI and Provider are required; Provider for talha asghar' }), toolCalls: [] } as never;
+        }
+        return { content: JSON.stringify({ title: 'x', content: 'Shows the practice member’s details and tabs' }), toolCalls: [] } as never;
+      },
+    };
+    const r = await cleanWithModel(entries, { client, model: 'm' }, undefined, 50);
+    const titles = r.entries.map((e) => e.title);
+    expect(titles).toEqual(['New practice member — required fields', 'Practice member record page', 'Practice member form requirements']);
+    expect(r.entries[0].id).toBe('r2');
+    expect(r.entries[0].content).toBe('NHI and Provider are required; Provider for a person');
+    expect(r.entries[2].content).toBe('the user’s');
+    expect(r.changes.map((c) => c.what).sort()).toEqual(['merged', 'names', 'removed', 'renamed']);
+    expect(calls.filter((c) => /grouping/.test(c))).toHaveLength(2);
+  });
+});
+
+describe('a question about what a form needs', () => {
+  it('is told from a task', async () => {
+    const { asksFormNeeds } = await import('./runtime/agentRun');
+    for (const q of ['What is required for adding a new practice member?', 'Which fields are mandatory on the New invoice form?', 'what do I need to fill to create a booking?', 'List the required fields of the Add holiday form'])
+      expect(asksFormNeeds(q)).toBe(true);
+    for (const q of ['Add a new practice member named Jane Doe', 'Open the practice members page', 'Is NHI required?x', 'Search for required documents']) expect(asksFormNeeds(q)).toBe(false);
+  });
+});
+
+describe('names in what a form said', () => {
+  it('takes people’s names out, keeps the message', async () => {
+    const { withoutNames } = await import('./crawler/generic');
+    expect(withoutNames('That NHI is already on file for Jordan Taylor. Open that record instead.')).toBe('That NHI is already on file for <name>. Open that record instead.');
+    expect(withoutNames('That NHI is already on file for Aroha QA1002A-Ngata.')).toBe('That NHI is already on file for <name>.');
+    expect(withoutNames('Ethnicity is required for health reporting.')).toBe('Ethnicity is required for health reporting.');
+    expect(withoutNames('Choose the insurer')).toBe('Choose the insurer');
+    expect(withoutNames('Booked with mary major today', new Set(['mary', 'major']))).toBe('Booked with <name> today');
+  });
+
+  it('knows a lower-case name after a dash', () => {
+    expect(genericTitle('Audit — sajeel ahmad')).toBe('Audit');
+    expect(genericTitle('Edit — unsaved changes')).toBe('Edit — unsaved changes');
+  });
+});

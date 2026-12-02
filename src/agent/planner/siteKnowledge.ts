@@ -170,7 +170,7 @@ export function knowledgeBudget(contextTokens: number | undefined): number {
 /** Characters of site knowledge in a prompt at most (was 48,000: Indici's whole knowledge, with every call). */
 const MAX_KNOWLEDGE = 16_000;
 /** The crawl's own rules, one per form (and page): read when that form is used, not listed by name. */
-const FORM_RULE = /\s[—-]\s(what its buttons do|field formats)\s*$/i;
+const FORM_RULE = /\s[—-]\s(what its buttons do|field formats|required fields)\s*$/i;
 /**
  * A request only about the page on screen — to read it out, not to work it: “Summarize this page”, “What's on this
  * screen?”, “Explain this page”. Not one that goes on to do something (“…and then add a tag”).
@@ -317,7 +317,7 @@ export function knowledgeSection(profiles: SiteProfile[], request: string, budge
       );
     }
     if (formRules.length)
-      more.push(`What each form's buttons do and what its fields take: ${formRules.length} rules, one per form — before saving a form here, call site_knowledge with the form's name (as its pop-up title shows it, e.g. “Edit practice member”).`);
+      more.push(`What each form's buttons do, what its fields take and which it requires: ${formRules.length} rules, one per form — before filling or saving a form here, or when asked what it needs, call site_knowledge with the form's name (as its pop-up title shows it, e.g. “Edit practice member”).`);
     lines.push('', ...more);
   }
   return { text: lines.join('\n'), left: skipped.length + later.length };

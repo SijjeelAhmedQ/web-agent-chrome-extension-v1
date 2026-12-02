@@ -233,6 +233,8 @@ export function normalizeKnowledgeBase(raw: Partial<KnowledgeBase>): KnowledgeBa
     pages: Array.isArray(raw.pages) ? raw.pages : [],
     ...(Array.isArray(raw.crawlHints) && raw.crawlHints.length ? { crawlHints: raw.crawlHints } : {}),
     ...(raw.lastCrawlAt ? { lastCrawlAt: raw.lastCrawlAt } : {}),
+    ...(raw.coverage && typeof raw.coverage.seen === 'number' ? { coverage: raw.coverage } : {}),
+    ...(raw.check && Array.isArray(raw.check.items) ? { check: raw.check } : {}),
     createdAt: raw.createdAt ?? now,
     updatedAt: raw.updatedAt ?? now,
   };

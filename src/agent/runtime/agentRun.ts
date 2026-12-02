@@ -48,6 +48,8 @@ export interface RunOptions {
   foreground?: ForegroundLock;
   /** The team task this run belongs to. */
   parentId?: string;
+  /** Every text the model writes in the task — not only the final answer (a check reads what it wrote before it). */
+  onText?: (text: string) => void;
 }
 
 export function resolveProvider(agent: AgentConfig, config: AppConfig, url = ''): { provider: ProviderConfig; model: string } {
@@ -481,6 +483,7 @@ export class AgentRun {
     let listNudges = 0;
     let askedToActAgain = false;
     let pageNudged = false;
+    let formNudged = false;
     let choicePicks = 0;
     let popupsChecked = false;
     let quotesChecked = false;
@@ -615,6 +618,7 @@ export class AgentRun {
           return withoutStoppedList(written).replace(EARLIER_LABEL, '').trim() || 'Done.';
         }
       }
+      if (response.content.trim()) this.options.onText?.(response.content);
       if (!response.toolCalls.length) {
         // The label earlier answers carry for the model (“(Earlier answer — may be out of date)”) is not the user's.
         const answer = withoutStoppedList(response.content.trim()).replace(EARLIER_LABEL, '').trim() || 'Done.';
@@ -679,6 +683,19 @@ export class AgentRun {
           messages.push({ role: 'assistant', content: answer });
           messages.push({ role: 'user', content: `${NOT_FINISHED_PROMPT} you haven't looked at the page in this task — the tab may have changed since earlier answers. Call read_page now, check the page, and then do the task or answer from what it shows.` });
           nextPurpose = 'Again: the page was not read';
+          if (decider) phase = 'decide';
+          continue;
+        }
+        // Asked what a form needs, answered from the knowledge alone without opening the form (“I should not open a
+        // form”): the knowledge missed Provider once — the form's own * marks are what is true now. Once.
+        if (!formNudged && !checkedAnswer && byName.has('click') && !this.usedTools.has('click') && asksFormNeeds(request)) {
+          formNudged = true;
+          messages.push({ role: 'assistant', content: answer });
+          messages.push({
+            role: 'user',
+            content: `${NOT_FINISHED_PROMPT} you answered without looking at the form. Open it on the site now (its Add / New button), read every field marked * or required on each of its tabs, then close it with Cancel or × — don't save. Then answer with the complete list: the form's own marks, plus what the site's knowledge says its save requires.`,
+          });
+          nextPurpose = 'Again: the form was not opened';
           if (decider) phase = 'decide';
           continue;
         }
@@ -1743,6 +1760,18 @@ function pageKey(url: string | undefined): string {
 }
 
 /** An answer that says what the page or tab shows, or what is open (“You're already on … consult”). */
+/**
+ * A question about what a form needs: “What is required for adding a new practice member?”, “Which fields are
+ * mandatory on the New invoice form?”, “what do I need to fill to create a booking”. Not a task that does it.
+ */
+export function asksFormNeeds(request: string): boolean {
+  const r = request.toLowerCase();
+  const needs = /\b(required|mandatory|compulsory|must[- ]have|need(?:ed|s)? to (?:fill|enter|give|provide)|what (?:fields|information|details|data) (?:do|does|is|are|should))\b/.test(r);
+  const form = /\b(add(?:ing)?|creat(?:e|ing)|new|form|register(?:ing)?|fill(?:ing)?|sav(?:e|ing)|book(?:ing)?)\b/.test(r);
+  const asks = /\?\s*$|^(what|which|tell me|list|show me)\b/.test(r.trim());
+  return needs && form && asks;
+}
+
 export function talksAboutPage(answer: string): boolean {
   return /\b(already (on|in|open)|currently (on|in|open|showing)|you'?re (on|in)|is (already )?open|(this|the|current) (page|tab|screen)|consult)\b/i.test(answer);
 }

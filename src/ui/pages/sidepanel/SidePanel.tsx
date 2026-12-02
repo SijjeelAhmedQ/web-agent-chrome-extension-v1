@@ -20,6 +20,8 @@ import { openConfiguration } from '../../utils/navigation';
 import { AgentSwitcher } from './AgentSwitcher';
 import { AccountChip } from '../../components/AccountChip';
 import { CrawlView } from './CrawlView';
+import { KnowledgeCheckView } from './KnowledgeCheckView';
+import { isCheckRequest } from '@/agent/crawler/knowledgeCheck';
 import { isLearnRequest, KNOWLEDGE_AGENT } from './knowledgeAgent';
 import { Composer, type ComposerHandle } from './Composer';
 import { useVoice } from '../../hooks/useVoice';
@@ -35,7 +37,7 @@ export function SidePanel() {
   const activeAgentId = useAppSelector((s) => s.chat.activeAgentId);
   const tab = useActiveTab();
   const { send, resume, stop, respond, running } = useAgentRunner(tab);
-  const [view, setView] = useState<'chat' | 'history' | 'learn'>('chat');
+  const [view, setView] = useState<'chat' | 'history' | 'learn' | 'check'>('chat');
   const crawler = useCrawler(tab);
   const composer = useRef<ComposerHandle>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -101,6 +103,11 @@ export function SidePanel() {
     (text: string) => {
       if (isLearnRequest(text)) {
         learn();
+        return;
+      }
+      // “Check this site's knowledge”: its own view, where the site's agent checks entries on the live site.
+      if (isCheckRequest(text)) {
+        setView('check');
         return;
       }
       setView('chat');
@@ -262,6 +269,8 @@ export function SidePanel() {
 
       {view === 'learn' ? (
         <CrawlView tab={tab} crawler={crawler} chatBusy={running} autoStart={learnToken} onBack={() => setView('chat')} />
+      ) : view === 'check' ? (
+        <KnowledgeCheckView tab={tab} onBack={() => setView('chat')} />
       ) : view === 'history' ? (
         <HistoryView onBack={() => setView('chat')} onRunAgain={onSend} onResume={(task) => { setView('chat'); void resume(task); }} busy={running} />
       ) : (
