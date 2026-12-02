@@ -1,12 +1,12 @@
 /**
  * Names in the knowledge that are about the kind of thing, not one record. A pop-up's title often names the record it
- * is for (“Invoice INV-000055”, “QR code — Mercedes Allen”, “Delete Ctdrqtg Gujn?”): each crawl wrote a new rule for
+ * is for (“Invoice INV-000055”, “QR code — Richard Roe”, “Delete Ctdrqtg Gujn?”): each crawl wrote a new rule for
  * it, the knowledge filled up with copies (11 “Invoice INV-… — what its buttons do”), and people's names went to the
  * model with every call. Written by code — never left to the model.
  */
 
 /**
- * A record's number or code: “INV-000055”, “RCPT-45”, “FLOW1016A-Ngata”, “RVNC-1311”, “#13”, “2”, a uuid — not a form's
+ * A record's number or code: “INV-000055”, “RCPT-45”, “FLOW1016A-Smith”, “RVNC-1311”, “#13”, “2”, a uuid — not a form's
  * own name with a short number in it (“ACC18 certificate”, “ACC45 claims”).
  */
 const ID_TOKEN = /(?:^|(?<=[\s(—·:,]))(?:#\d+|\d+|[\w-]*\d{3,}[\w-]*|\w*\d\w*-[\w-]+|\w+-[\w-]*\d[\w-]*)(?=$|[\s)—·:,?.!])/g;
@@ -63,7 +63,7 @@ export function withoutValues(text: string, values: Iterable<string>, put = ''):
 
 /**
  * A form's or pop-up's name without the record it was opened for: “Invoice INV-000055” → “Invoice”, “QR code — Mercedes
- * Allen” → “QR code”, “Delete Ctdrqtg Gujn?” → “Delete — confirmation”, “Antony Keenan” (a member's drawer, the
+ * Allen” → “QR code”, “Delete Ctdrqtg Gujn?” → “Delete — confirmation”, “Antony Keene” (a member's drawer, the
  * member's name only) → “Practice members — a record”. A title with no record in it comes back as it was.
  */
 export function genericTitle(title: string, ctx: GenericContext = {}): string {
@@ -86,10 +86,10 @@ export function genericTitle(title: string, ctx: GenericContext = {}): string {
     if (aboutKind) return original;
     return `${confirm[1][0].toUpperCase()}${confirm[1].slice(1).toLowerCase()} — confirmation`;
   }
-  // “QR code — Mercedes Allen”, “Document Vault — Brian Dooley”: the part before the dash.
+  // “QR code — Richard Roe”, “Document Vault — John Stiles”: the part before the dash.
   const parts = t.split(/\s+[—–·]\s+|\s+-\s+/).filter(Boolean);
   if (parts.length > 1 && parts.slice(1).every((p) => nameLike(p, ctx.recordWords))) t = parts[0];
-  // What is left of a record's title once its code is gone (“Aroha FLOW1016A-Ngata” → “Aroha”): a name, not a screen.
+  // What is left of a record's title once its code is gone (“Ana FLOW1016A-Smith” → “Ana”): a name, not a screen.
   // (“Journey — e459e660-…” is the Journey screen of one record: the part before a dash is the screen's name.)
   const leftName = t !== original && !/\s[—–·-]\s/.test(original) && t.split(' ').length <= 2 && !t.split(' ').some((w) => COMMON.has(w.toLowerCase()));
   if (!t || leftName || (t !== original && nameLike(t, ctx.recordWords)) || recordOnly(original, ctx.recordWords)) return ctx.page ? `${ctx.page} — a record's pop-up` : "A record's pop-up";
@@ -100,9 +100,9 @@ export function genericTitle(title: string, ctx: GenericContext = {}): string {
 function nameLike(s: string, recordWords?: Set<string>): boolean {
   const words = s.split(/\s+/).filter(Boolean);
   if (!words.length || words.length > 4) return false;
-  // “Dr talha asghar”: a title before a name, however it is written.
+  // “Dr jane doe”: a title before a name, however it is written.
   if (words.length >= 2 && /^(Dr|Mr|Mrs|Ms|Miss|Prof)\.?$/i.test(words[0])) return true;
-  // “sajeel ahmad”: a name typed in lower case — two or three plain words, none of a screen's own.
+  // “john roe”: a name typed in lower case — two or three plain words, none of a screen's own.
   if (words.length >= 2 && words.length <= 3 && words.every((w) => /^\p{Ll}{2,}$/u.test(w)) && !words.some((w) => COMMON.has(w) || STOPWORDS.has(w))) return true;
   if (recordWords?.size && words.every((w) => recordWords.has(w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')))) return true;
   return words.length >= 2 && words.every((w) => /^(Dr|Mr|Mrs|Ms|Miss)\.?$/.test(w) || /^\p{Lu}\p{Ll}+(?:[-'’]\p{Lu}?\p{Ll}+)?$/u.test(w)) && !words.some((w) => COMMON.has(w.toLowerCase()));
@@ -144,7 +144,7 @@ export const hasScreenWord = (s: string) =>
 const STOPWORDS = new Set('a an the this that these those of for to in on at by with and or not no is are was be it its your my our their all any each every some one more most other new old'.split(' '));
 
 /**
- * People's and records' names out of a message the site showed (“That NHI is already on file for Jordan Taylor.”):
+ * People's and records' names out of a message the site showed (“That NHI is already on file for Mary Major.”):
  * the words after “for / of / by / to” that read as a name, and any run of the listed records' own words.
  */
 export function withoutNames(text: string, recordWords?: Set<string>): string {

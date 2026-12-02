@@ -276,7 +276,7 @@ export function requiredFieldsText(form: string, fields: Map<string, string>, sa
 
 /**
  * The record a page shows, when its address is one record's (“/practice-members/:id”) and its title or first heading
- * is not the page's own kind — its name (“talha asghar”). '' for any other page.
+ * is not the page's own kind — its name (“jane doe”). '' for any other page.
  */
 export function recordNameOf(p: Pick<PageCapture, 'template' | 'title' | 'headings' | 'url'>): string {
   if (!/\/:\w+/.test(p.template || '')) return '';
@@ -2239,7 +2239,7 @@ export class CrawlRun {
     return [...this.typed].filter((v) => !own.has(v.toLowerCase()) && !/@/.test(v) && v.split(/\s+/).some(gibberish));
   }
 
-  /** A page's name for the knowledge — the kind of page, never the record it shows (“talha asghar page”). */
+  /** A page's name for the knowledge — the kind of page, never the record it shows (“jane doe page”). */
   private pageNameOf(capture: PageCapture): string {
     const name = formName('', capture.title || pathOf(capture.url));
     const g = genericTitle(name, { testValues: this.madeUpValues(), recordWords: this.recordWords });
@@ -3011,7 +3011,7 @@ export class CrawlRun {
   }
 
   private addWritten(entries: { kind: ProposedEntry['kind']; title: string; content: string; trigger?: string }[], never: string[], source: string, page?: PageCapture) {
-    // Never the crawl's own test records (“Delete Ctdrqtg Gujn?”), nor the one record a page shows (“talha asghar
+    // Never the crawl's own test records (“Delete Ctdrqtg Gujn?”), nor the one record a page shows (“jane doe
     // page”): the knowledge is about the kinds of things, and names would go to the model with every call.
     const madeUp = this.madeUpValues();
     const record = page ? recordNameOf(page) : '';

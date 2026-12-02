@@ -143,8 +143,28 @@ export function withValues(r: Recipe, from: string[], to: string[]): Recipe {
   };
 }
 
+/** Words that don't change what is asked (“please”, “can you”, “the … page”). */
+const FILLER = new Set(['please', 'kindly', 'can', 'could', 'would', 'will', 'you', 'for', 'me', 'us', 'the', 'a', 'an', 'page', 'screen', 'list', 'section', 'area', 'module', 'now', 'just', 'quickly', 'up', 'thanks', 'thank']);
+
 /**
- * The recipe for this request: the same request, or — the same words with other values (“add practice member John Roe”
+ * What a request asks, said any of the usual ways: “Go to the Practice members page”, “please open practice members”
+ * and “Take me to practice members” are one (“open practice members”). Verbs that only take the user somewhere become
+ * “open”; other words stay — “add” is never “open”.
+ */
+export function intentKey(request: string): string {
+  const s = request
+    .toLowerCase()
+    .replace(/[“”"'’]/g, '')
+    .replace(/[.!?,;:]+/g, ' ')
+    .replace(/\b(go|navigate|head|take me|bring me|get me|switch)\s+(to|over to)\b/g, ' open ')
+    .replace(/\b(show me|show|open up|bring up|pull up|display|view|visit)\b/g, ' open ');
+  const words = s.split(/\s+/).filter((w) => w && !FILLER.has(w));
+  // “open open …”: one.
+  return words.filter((w, i) => !(w === 'open' && words[i - 1] === 'open')).join(' ');
+}
+
+/**
+ * The recipe for this request: the same request, said the same or another usual way, or — the same words with other values (“add practice member John Roe”
  * after “… Jane Doe”) — one whose values are swapped for these. Its `key` stays the original's (its uses and fails).
  */
 export async function findRecipe(site: string, request: string): Promise<Recipe | null> {
@@ -153,6 +173,10 @@ export async function findRecipe(site: string, request: string): Promise<Recipe 
   const same = list.find((r) => r.key === key);
   if (same) return same;
   const host = site.toLowerCase();
+  // Said another way (“go to the X page” for “open X”): the same intent, on the same site.
+  const intent = intentKey(request);
+  const reworded = intent.split(' ').length >= 2 ? list.find((r) => r.site.toLowerCase() === host && intentKey(r.request) === intent) : undefined;
+  if (reworded) return reworded;
   for (const r of list) {
     if (r.site.toLowerCase() !== host) continue;
     const t = templateOf(r.request, r.steps);
@@ -161,6 +185,25 @@ export async function findRecipe(site: string, request: string): Promise<Recipe 
     if (values && values.length === t.slots.length && values.every(Boolean)) return withValues(r, t.slots, values);
   }
   return null;
+}
+
+/** A step that writes or changes something (its model check stays), by its tool or what it pressed. */
+const WRITES = /\b(save|delete|remove|submit|send|pay|confirm|approve|reject|book|create|add|update|apply|sign|log ?out|cancel)\b/i;
+
+/**
+ * A recipe that only moves around and opens things (clicks on menus, links, tabs; going to a page): when every step of
+ * its replay went through, the request is done — no model call is needed to say so. Not one that types, chooses or
+ * saves (the model checks what those left), nor a request that asks something (the model answers it).
+ */
+export function onlyMoves(r: Pick<Recipe, 'steps'>, request: string): boolean {
+  // A question anywhere in it (“Click Start and tell me the text”): the model answers.
+  const asks =
+    /\?|^\s*(what|which|who|whom|whose|how|when|where|why|is|are|was|were|does|do|did|can|could|tell|list|count|find out|check|compare|summari[sz]e|explain)\b/i.test(request) ||
+    /\b(tell me|let me know|how many|how much|what|which|who|list|count|read out|say|report|compare|summari[sz]e|explain|find out|check (whether|if))\b/i.test(request);
+  if (asks || !r.steps.length) return false;
+  // A tick box, switch or radio: clicking it again turns it the other way when it is already on — not a move.
+  const TOGGLES = /^(checkbox|switch|radio|option|menuitemcheckbox|menuitemradio)$/;
+  return r.steps.every((s) => ['click', 'navigate', 'open_menu', 'go_back', 'scroll', 'open_link'].includes(s.tool) && !WRITES.test(`${s.label} ${s.target?.name ?? ''}`) && !TOGGLES.test(s.target?.role ?? '') && !/\b(tick|untick|check|uncheck|toggle|switch)\b/i.test(s.label));
 }
 
 /** Kept (or replaced) after the request was done — the newest first, the oldest dropped past 200. */

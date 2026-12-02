@@ -108,6 +108,8 @@ export function buildSystemPrompt(ctx: PromptContext): string {
       // the approval: the site's knowledge said to confirm with the user before saving, and the model did it in words.
       '- That approval is how the user is asked. When the site’s knowledge or a skill says to confirm, ask or get the user’s OK before saving, sending or deleting, the approval is that: don’t ask it in the chat (“Shall I save?”) — make the call. Ask only for something you don’t know (a value the user didn’t give).',
       // “edit … add location -33.0000,33.888” was left typed in an open form, unsaved — with “and save” it was saved.
+      // OrangeHRM: “Employee Id already exists” on the Id the form had filled in itself — the agent stopped to ask.
+      '- A save refused because a value is already taken (“already exists”, “must be unique”) on a value the site filled in itself (an ID or code it suggested), not one the user gave: clear that field when it isn’t required — the site then makes its own — and save again; ask the user only when the field is required or the value was theirs.',
       '- A request to add, edit, change, update, set or remove something on a record means it should end saved: fill the form, then press its save button (the approval asks the user). Don’t stop with the form filled — unless the user said not to save, or only to fill it.',
       '- Never type passwords, card numbers or other secrets unless the user gave them to you in this conversation for exactly that purpose.',
     );

@@ -5,7 +5,7 @@ import type { ForegroundLock } from '@/extension/browser/foreground';
 import { BUILT_IN_TOOL_IDS } from '@/shared/constants/tools';
 import { upsertTask } from '@/shared/storage/historyStore';
 import { recordCall } from '@/shared/storage/costLedger';
-import { findRecipe, findTarget, noteReplay, saveRecipe, targetOf, type Recipe, type RecipeStep } from '@/shared/storage/recipes';
+import { findRecipe, findTarget, noteReplay, onlyMoves, saveRecipe, targetOf, type Recipe, type RecipeStep } from '@/shared/storage/recipes';
 import type { AgentConfig, AppConfig, PickableModel, ProviderConfig, SiteProfile } from '@/shared/types/config';
 import type { ModelCallRecord, StepRecord, TaskRecord, TaskRoute } from '@/shared/types/history';
 import { clip, matchesSite, siteOf, sleep, uid } from '@/shared/utils';
@@ -478,6 +478,18 @@ export class AgentRun {
       if (recipe) {
         const done = await this.replay(recipe, browser, byName, ctx);
         if (this.endWith) return this.endWith;
+        // Only opened and moved (no typing, no save, no question), every step through: done — no model call at all.
+        if (this.replayOk && onlyMoves(recipe, asked)) {
+          const now = await browser.currentTab().catch(() => null);
+          let path = '';
+          try {
+            path = new URL(now?.url ?? '').pathname;
+          } catch {
+            /* none */
+          }
+          // The tab's title is often only the site's name (“OrangeHRM”): the page's address says where.
+          return `Done — ${now?.title?.trim() ? `“${now.title.trim()}”` : 'the page'}${path && path !== '/' ? ` (${path})` : ''} is open. (Repeated the steps that worked before: ${recipe.steps.map((s) => `“${s.label}”`).join(', ')} — no model needed.)`;
+        }
         messages.push({ role: 'user', content: done });
       }
     }

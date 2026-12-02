@@ -20,14 +20,14 @@ describe('form maps', () => {
     const forms = new Map<string, Map<string, FormField>>();
     noteField(forms, 'New practice member', { name: 'First Name *', kind: 'text', required: true, tab: 'Profile' });
     noteField(forms, 'New practice member', { name: 'Provider *', kind: 'other', required: true, tab: 'Profile' });
-    noteField(forms, 'New practice member', { name: 'Provider *', kind: 'dropdown', options: ['Kamal Merai', 'Mercedes Allen'] });
+    noteField(forms, 'New practice member', { name: 'Provider *', kind: 'dropdown', options: ['Sam Provider', 'Richard Roe'] });
     noteField(forms, 'New practice member', { name: 'Date of Birth *', kind: 'date', required: true, format: 'DD/MM/YYYY', tab: 'Profile' });
     noteField(forms, 'New practice member', { name: 'Insurance Name *', kind: 'dropdown', required: true, options: ['Southern Cross'], tab: 'Insurance' });
     const [s] = schemasOf(forms, 5);
     expect(s.name).toBe('New practice member');
     expect(s.tabs).toEqual(['Profile', 'Insurance']);
     const provider = s.fields.find((f) => f.name === 'Provider')!;
-    expect(provider).toEqual({ name: 'Provider', kind: 'dropdown', required: true, options: ['Kamal Merai', 'Mercedes Allen'], tab: 'Profile' });
+    expect(provider).toEqual({ name: 'Provider', kind: 'dropdown', required: true, options: ['Sam Provider', 'Richard Roe'], tab: 'Profile' });
   });
 
   it('joins a crawl’s maps to the knowledge base’s, keeping fields not seen again', () => {
@@ -39,13 +39,13 @@ describe('form maps', () => {
   });
 
   it('finds the map by the pop-up’s title, and writes it short for the agent', () => {
-    const base = kb([{ name: 'New practice member', tabs: ['Profile', 'Insurance'], fields: [{ name: 'First Name', kind: 'text', required: true, tab: 'Profile' }, { name: 'Provider', kind: 'dropdown', required: true, options: ['Kamal Merai', 'Mercedes Allen'], tab: 'Profile' }, { name: 'Insurance Name', kind: 'dropdown', required: true, options: ['Southern Cross'], tab: 'Insurance' }, { name: 'NHI Number', kind: 'text', format: 'e.g. ZZZ0016', tab: 'Profile' }, { name: 'Comments', kind: 'textarea' }], at: 1 }]);
+    const base = kb([{ name: 'New practice member', tabs: ['Profile', 'Insurance'], fields: [{ name: 'First Name', kind: 'text', required: true, tab: 'Profile' }, { name: 'Provider', kind: 'dropdown', required: true, options: ['Sam Provider', 'Richard Roe'], tab: 'Profile' }, { name: 'Insurance Name', kind: 'dropdown', required: true, options: ['Southern Cross'], tab: 'Insurance' }, { name: 'NHI Number', kind: 'text', format: 'e.g. ZZZ0016', tab: 'Profile' }, { name: 'Comments', kind: 'textarea' }], at: 1 }]);
     const f = formFor(base, 'Practice membersNew practice member')!;
     expect(f.name).toBe('New practice member');
     expect(formFor(base, 'Edit practice member')).toBeUndefined();
     const t = formText(f);
     expect(t).toContain('Tabs: Profile, Insurance');
-    expect(t).toContain('Profile tab: First Name; Provider (dropdown, Kamal Merai / Mercedes Allen)');
+    expect(t).toContain('Profile tab: First Name; Provider (dropdown, Sam Provider / Richard Roe)');
     expect(t).toContain('Insurance tab: Insurance Name (dropdown, Southern Cross)');
     expect(t).toContain('NHI Number (e.g. ZZZ0016)');
     expect(t).not.toContain('Comments');

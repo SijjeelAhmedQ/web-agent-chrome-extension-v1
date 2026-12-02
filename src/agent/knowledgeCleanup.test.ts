@@ -11,13 +11,13 @@ const entry = (id: string, title: string, content: string, extra: Partial<Knowle
 describe('generic names', () => {
   it('takes the record out of a pop-up title', () => {
     expect(genericTitle('Invoice INV-000055')).toBe('Invoice');
-    expect(genericTitle('QR code — Mercedes Allen')).toBe('QR code');
+    expect(genericTitle('QR code — Richard Roe')).toBe('QR code');
     expect(genericTitle('Journey — e459e660-4209-4de3-82b6-dd342f6f6fe1')).toBe('Journey');
     expect(genericTitle('#13 Student CP Activity Report')).toBe('Student CP Activity Report');
     expect(genericTitle('Delete Ctdrqtg Gujn?')).toBe('Delete — confirmation');
-    expect(genericTitle('Deregister Dr talha asghar?')).toBe('Deregister — confirmation');
+    expect(genericTitle('Deregister Dr jane doe?')).toBe('Deregister — confirmation');
     expect(genericTitle('Reverse RCPT-000045')).toBe('Reverse — confirmation');
-    expect(genericTitle('Aroha FLOW1016A-Ngata', { page: 'Practice members' })).toBe("Practice members — a record's pop-up");
+    expect(genericTitle('Ana FLOW1016A-Smith', { page: 'Practice members' })).toBe("Practice members — a record's pop-up");
   });
 
   it('leaves a form’s own name as it is', () => {
@@ -26,7 +26,7 @@ describe('generic names', () => {
   });
 
   it('knows a record by the words of the list’s rows', () => {
-    expect(genericTitle('Antony Keenan', { page: 'Practice members', recordWords: new Set(['antony', 'keenan', 'active']) })).toBe("Practice members — a record's pop-up");
+    expect(genericTitle('Antony Keene', { page: 'Practice members', recordWords: new Set(['antony', 'keene', 'active']) })).toBe("Practice members — a record's pop-up");
   });
 
   it('takes the crawl’s own typed values out', () => {
@@ -43,7 +43,7 @@ describe('generic names', () => {
 
   it('names a page by its address, not the record it shows', () => {
     expect(templateName('/practice-members/:id')).toBe('Practice members');
-    expect(recordNameOf({ template: '/practice-members/:id', title: 'OctansCare', headings: ['talha asghar'], url: '' })).toBe('talha asghar');
+    expect(recordNameOf({ template: '/practice-members/:id', title: 'OctansCare', headings: ['jane doe'], url: '' })).toBe('jane doe');
     expect(recordNameOf({ template: '/practice-members/:id', title: 'OctansCare', headings: ['Practice member details'], url: '' })).toBe('');
     expect(recordNameOf({ template: '/practice-members', title: 'x', headings: ['jane doe'], url: '' })).toBe('');
   });
@@ -152,8 +152,8 @@ describe('clean-up', () => {
   it('merges the model’s groups, makes record entries general and takes names out', async () => {
     const entries = [
       entry('r1', 'Practice member requirements', 'NHI required', { updatedAt: 1 }),
-      entry('r2', 'New practice member requirements', 'Provider required for talha asghar', { updatedAt: 2 }),
-      entry('p1', 'talha asghar page', 'Shows talha asghar details', { kind: 'page' }),
+      entry('r2', 'New practice member requirements', 'Provider required for jane doe', { updatedAt: 2 }),
+      entry('p1', 'jane doe page', 'Shows jane doe details', { kind: 'page' }),
       entry('j1', 'Wing Cehcywy Upkd', 'test wing', {}),
       entry('m1', 'Practice member form requirements', 'the user’s', { source: 'md' }),
     ];
@@ -164,11 +164,11 @@ describe('clean-up', () => {
         const user = String(req.messages[1].content);
         calls.push(req.purpose ?? '');
         if (/grouping rule/.test(req.purpose ?? ''))
-          return { content: JSON.stringify({ groups: [{ ids: ['r1', 'r2', 'm1'], title: 'New practice member — required fields', user: 'Practice member form requirements' }], records: [], junk: [{ id: 'j1', why: 'test wing' }], names: ['talha asghar'] }), toolCalls: [] } as never;
+          return { content: JSON.stringify({ groups: [{ ids: ['r1', 'r2', 'm1'], title: 'New practice member — required fields', user: 'Practice member form requirements' }], records: [], junk: [{ id: 'j1', why: 'test wing' }], names: ['jane doe'] }), toolCalls: [] } as never;
         if (/grouping page/.test(req.purpose ?? '')) return { content: JSON.stringify({ groups: [], records: [{ id: 'p1', title: 'Practice member record page' }], junk: [], names: [] }), toolCalls: [] } as never;
         if (/required fields/.test(user)) {
           expect(user).toContain("The user's own entry");
-          return { content: JSON.stringify({ title: 'x', content: 'NHI and Provider are required; Provider for talha asghar' }), toolCalls: [] } as never;
+          return { content: JSON.stringify({ title: 'x', content: 'NHI and Provider are required; Provider for jane doe' }), toolCalls: [] } as never;
         }
         return { content: JSON.stringify({ title: 'x', content: 'Shows the practice member’s details and tabs' }), toolCalls: [] } as never;
       },
@@ -196,15 +196,15 @@ describe('a question about what a form needs', () => {
 describe('names in what a form said', () => {
   it('takes people’s names out, keeps the message', async () => {
     const { withoutNames } = await import('./crawler/generic');
-    expect(withoutNames('That NHI is already on file for Jordan Taylor. Open that record instead.')).toBe('That NHI is already on file for <name>. Open that record instead.');
-    expect(withoutNames('That NHI is already on file for Aroha QA1002A-Ngata.')).toBe('That NHI is already on file for <name>.');
+    expect(withoutNames('That NHI is already on file for Mary Major. Open that record instead.')).toBe('That NHI is already on file for <name>. Open that record instead.');
+    expect(withoutNames('That NHI is already on file for Ana QA1002A-Smith.')).toBe('That NHI is already on file for <name>.');
     expect(withoutNames('Ethnicity is required for health reporting.')).toBe('Ethnicity is required for health reporting.');
     expect(withoutNames('Choose the insurer')).toBe('Choose the insurer');
     expect(withoutNames('Booked with mary major today', new Set(['mary', 'major']))).toBe('Booked with <name> today');
   });
 
   it('knows a lower-case name after a dash', () => {
-    expect(genericTitle('Audit — sajeel ahmad')).toBe('Audit');
+    expect(genericTitle('Audit — john roe')).toBe('Audit');
     expect(genericTitle('Edit — unsaved changes')).toBe('Edit — unsaved changes');
   });
 });

@@ -15,7 +15,7 @@ const [, , label = 'run', onlySites = '', onlyTasks = ''] = process.argv;
 /**
  * Each task: what the user types, where it starts, and how the site shows it worked — `url` (part of the address),
  * `page` (an expression run on the page, true when it worked) or `answer` (a pattern the agent's answer must have,
- * for questions). `before`: run on the page first (a clean start: logged out, cart emptied).
+ * for questions), or `answerFrom` (an expression on the page after the task giving what the answer must hold). `before`: run on the page first (a clean start: logged out, cart emptied).
  */
 const SITES = [
   {
@@ -52,6 +52,41 @@ const SITES = [
       { ask: 'Log in with username tomsmith and password SuperSecretPassword!', start: 'https://the-internet.herokuapp.com/login', url: '/secure' },
       { ask: 'Click Start and tell me the text that appears after loading', start: 'https://the-internet.herokuapp.com/dynamic_loading/1', answer: /hello world/i },
       { ask: 'How many rows does the first table on this page have, not counting the header?', start: 'https://the-internet.herokuapp.com/tables', answer: /\b4\b|\bfour\b/i },
+    ],
+  },
+  {
+    // A real application's demo (an HR system): menus inside menus, filters, a form that saves, date pickers in the
+    // site's own format — what “any website” means beyond the easy cases.
+    name: 'orangehrm',
+    host: 'opensource-demo.orangehrmlive.com',
+    tasks: [
+      {
+        ask: 'Log in with username Admin and password admin123',
+        start: 'https://opensource-demo.orangehrmlive.com/web/index.php/auth/logout',
+        url: '/dashboard/index',
+      },
+      {
+        ask: 'Open the Admin page and show only the users whose User Role is ESS',
+        start: 'https://opensource-demo.orangehrmlive.com/web/index.php/dashboard/index',
+        page: `(() => { const r = [...document.querySelectorAll('.oxd-table-body .oxd-table-row')]; return location.pathname.includes('/admin/') && r.length > 0 && r.every((x) => /\\bESS\\b/.test(x.innerText)); })()`,
+      },
+      {
+        ask: 'How many job titles are set up in this system?',
+        start: 'https://opensource-demo.orangehrmlive.com/web/index.php/dashboard/index',
+        // The number the Job Titles list shows (“(29) Records Found”) — the demo's data changes, so it is read now.
+        answerFrom: `document.body.innerText.match(/\\((\\d+)\\) Records? Found/)?.[1] ?? ''`,
+      },
+      {
+        ask: 'Add a new employee with first name "Bench" and last name "Tester" and save it',
+        start: 'https://opensource-demo.orangehrmlive.com/web/index.php/dashboard/index',
+        url: '/pim/viewPersonalDetails',
+      },
+      {
+        ask: 'Open the Leave List and set the date range from 1 January 2020 to 31 December 2020, then search',
+        start: 'https://opensource-demo.orangehrmlive.com/web/index.php/dashboard/index',
+        // Its date fields take the site's own format (yyyy-dd-mm by default): either way the two dates must be there.
+        page: `(() => { const v = [...document.querySelectorAll('.oxd-date-input input')].map((i) => i.value); return location.pathname.includes('/leave/viewLeaveList') && v.length >= 2 && /2020/.test(v[0]) && /01.*01|01-01/.test(v[0]) && /2020/.test(v[1]) && /31/.test(v[1]) && /12/.test(v[1]); })()`,
+      },
     ],
   },
 ];
@@ -107,6 +142,11 @@ for (const site of SITES) {
     tab.ws.close();
 
     const panel = await session('sidepanel.html');
+    // Nothing still running from the task before (its next message would be taken as a reply to it).
+    for (let w = 0; w < 20 && (await panel.ev(`document.body.innerText.includes('Esc to stop')`)); w++) {
+      await panel.ev(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), 1`);
+      await sleep(1500);
+    }
     await panel.ev(`(async () => { [...document.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') || '').trim() === 'Back to chat')?.click(); await new Promise((r) => setTimeout(r, 300)); [...document.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') || b.innerText).trim() === 'New chat')?.click(); await new Promise((r) => setTimeout(r, 800)); })()`);
     const t0 = Date.now();
     await panel.ev(`(async () => {
@@ -118,13 +158,14 @@ for (const site of SITES) {
     })()`);
     let rec = null;
     let asked = false;
-    for (let w = 0; w < 60 && !rec; w++) {
+    for (let w = 0; w < 100 && !rec; w++) {
       await sleep(3000);
       // A demo site: its approvals are pressed. A question to the user means a task given in full went unclear: stopped.
       const card = await panel.ev(`(() => { const a = document.querySelector('.approval'); if (!a) return ''; if (a.classList.contains('approval-ask')) return 'ask'; a.querySelector('.approval-actions .ant-btn-primary')?.click(); return 'ok'; })()`);
       if (card === 'ask' && !asked) {
         asked = true;
-        await panel.ev(`[...document.querySelectorAll('button')].find((b) => /^Stop$/.test((b.getAttribute('aria-label') || b.innerText).trim()))?.click()`);
+        // Esc stops the task (the panel's own shortcut), its question card with it.
+        await panel.ev(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), [...document.querySelectorAll('button')].find((b) => /\\bstop\\b/i.test(b.getAttribute('aria-label') || b.innerText))?.click(), 1`);
       }
       rec = await panel.ev(`chrome.storage.local.get('wa.history').then((s) => { const t = (s['wa.history'] || []).find((x) => x.request === ${JSON.stringify(task.ask)} && x.startedAt >= ${t0 - 2000} && x.endedAt); return t ? JSON.parse(JSON.stringify(t)) : null; })`);
     }
@@ -135,9 +176,11 @@ for (const site of SITES) {
     await sleep(800);
     const at = (await tab.ev('location.href')) ?? '';
     const shown = task.page ? !!(await tab.ev(task.page)) : null;
+    // The answer the page gives now (a count that changes): the agent's must hold it.
+    const truth = task.answerFrom ? String((await tab.ev(task.answerFrom)) ?? '') : '';
     tab.ws.close();
     const answer = rec?.result ?? '';
-    const ok = !!rec && (task.url ? at.includes(task.url) : task.page ? shown : task.answer.test(answer));
+    const ok = !!rec && (task.url ? at.includes(task.url) : task.page ? shown : task.answerFrom ? !!truth && new RegExp(`\\b${truth}\\b`).test(answer) : task.answer.test(answer));
     const cost = +(rec?.calls ?? []).reduce((n, c) => n + (c.cost ?? 0), 0).toFixed(5);
     const row = {
       task: id,

@@ -142,7 +142,7 @@ const GROUP_ROLE = `You tidy the knowledge base a website crawler wrote for a br
 You get one kind of entry as lines "id | title | first words". Answer JSON only:
 {"groups":[{"ids":["…","…"],"title":"…","user":"…"}],"records":[{"id":"…","title":"…"}],"junk":[{"id":"…","why":"…"}],"names":["…"]}
 - groups: entries about the SAME topic (the same form, page, task or rule) that should be ONE entry — two or more ids each, an id in one group only. "title": the one title for it, naming the kind of thing, never a record or person. A form's requirements or required fields are titled "<Form name> — required fields" (e.g. "New practice member — required fields"). Different forms or screens are different topics, however alike: New and Edit of a thing, "New invoice" and "Insurance policy", "Resource categories" and "Service categories", a terminal and a template — never one group. When unsure, don't group. "user": the title of the user's own entry on the same topic, if one is listed, else "".
-- records: an entry (not in a group) whose title names one record, person or item instead of its kind ("talha asghar page" → "Practice member record page", "Audit — Brian Dooley" → "Audit pop-up").
+- records: an entry (not in a group) whose title names one record, person or item instead of its kind ("jane doe page" → "Practice member record page", "Audit — John Stiles" → "Audit pop-up").
 - junk: an entry that is only about the crawler's own test data (random words like "Ctdrqtg Gujn", test records) and teaches nothing about the site.
 - names: every person's name seen in the titles or first words (patients, members, staff, providers) — exactly as written.
 Only group what is clearly the same topic; leave the rest out.`;
