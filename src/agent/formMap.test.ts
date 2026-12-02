@@ -61,3 +61,45 @@ describe('edit pop-ups named after their record', () => {
     expect(editFormName('New tag', 'Tags')).toBe('New tag');
   });
 });
+
+describe('names out of the knowledge', () => {
+  it('a record named before the screen, a doctor anywhere', async () => {
+    const { genericTitle } = await import('./crawler/generic');
+    expect(genericTitle('john roe — X-ray order')).toBe('X-ray order');
+    expect(genericTitle('FSMITHApproved Dr Todd Keene')).not.toMatch(/Todd|Keene/);
+    expect(genericTitle('QR code — Richard Roe')).toBe('QR code');
+  });
+  it('a dropdown of people keeps no choices', () => {
+    const forms = new Map<string, Map<string, FormField>>();
+    noteField(forms, 'New practice member', { name: 'Provider', kind: 'dropdown', options: ['Jesse Cleave', 'Sam Provider', 'Todd Keene', 'Testing Mentor'] });
+    noteField(forms, 'New practice member', { name: 'Gender', kind: 'dropdown', options: ['Male', 'Female', 'Prefer not to say'] });
+    const [s] = schemasOf(forms, 1);
+    expect(s.fields.find((f) => f.name === 'Provider')!.options).toBeUndefined();
+    expect(s.fields.find((f) => f.name === 'Provider')!.format).toMatch(/person or record/);
+    expect(s.fields.find((f) => f.name === 'Gender')!.options).toEqual(['Male', 'Female', 'Prefer not to say']);
+  });
+});
+
+describe('what is a list of people', () => {
+  it('only a field about people, a title before names, or the list’s own records', async () => {
+    const { namesList } = await import('./crawler/generic');
+    expect(namesList(['Jesse Cleave', 'Sam Provider', 'Todd Keene'], undefined, 'Provider')).toBe(true);
+    expect(namesList(['Red Flag', 'Yellow Flag', 'Comms', 'File'], undefined, 'Category')).toBe(false);
+    expect(namesList(['Annual Leave', 'Sick Leave', 'Bereavement Leave'], undefined, 'Leave type')).toBe(false);
+    expect(namesList(['Dr Ann Lee', 'Dr Bo Kim'], undefined, 'Assigned')).toBe(true);
+    expect(namesList(['mary major', 'john roe'], new Set(['mary', 'major', 'john', 'roe']), 'Pick')).toBe(true);
+  });
+  it('a file is not a page', async () => {
+    const { isFileUrl } = await import('./crawler/crawlRun');
+    for (const u of ['blob:https://x.com/1a2b', 'https://x.com/reports/r1.pdf', 'https://x.com/export.csv?d=1', 'data:application/pdf;base64,AA']) expect(isFileUrl(u)).toBe(true);
+    for (const u of ['https://x.com/patients', 'https://x.com/reports/1']) expect(isFileUrl(u)).toBe(false);
+  });
+});
+
+describe('a server message keeps its words', () => {
+  it('“on file” is not a name', async () => {
+    const { withoutNames } = await import('./crawler/generic');
+    const rows = new Set(['on', 'file', 'red', 'flag', 'mary', 'major']);
+    expect(withoutNames('That NHI is already on file for Mary Major. Open that record instead.', rows)).toBe('That NHI is already on file for <name>. Open that record instead.');
+  });
+});

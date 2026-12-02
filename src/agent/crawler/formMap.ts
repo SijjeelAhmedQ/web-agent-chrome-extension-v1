@@ -1,6 +1,7 @@
 import type { FormField, FormSchema, KnowledgeBase } from '@/shared/types/config';
 import type { ElementInfo } from '@/shared/types/page';
 import { normTitle } from '@/shared/utils/knowledgeKeys';
+import { namesList } from './generic';
 
 /**
  * Forms as maps, written by code: each field's kind, required mark, choices, format and tab — read while the crawl fills
@@ -30,12 +31,17 @@ export function fieldKind(el: Pick<ElementInfo, 'role' | 'type' | 'tag' | 'optio
 export const fieldName = (label: string) => label.replace(/\s*\*\s*$/, '').replace(/\s+/g, ' ').trim();
 
 /** One field into a form's map (a later reading fills in what an earlier one did not know). */
-export function noteField(forms: Map<string, Map<string, FormField>>, form: string, field: FormField) {
+export function noteField(forms: Map<string, Map<string, FormField>>, form: string, field: FormField, recordWords?: Set<string>) {
   const name = fieldName(field.name);
   if (!name || name.length > 80) return;
   const fields = forms.get(form) ?? new Map<string, FormField>();
   const had = fields.get(name.toLowerCase());
-  const options = (field.options?.length ? field.options : had?.options)?.map((o) => o.trim().slice(0, 60)).filter(Boolean).slice(0, MAX_OPTIONS);
+  let options = (field.options?.length ? field.options : had?.options)?.map((o) => o.trim().slice(0, 60)).filter(Boolean).slice(0, MAX_OPTIONS);
+  // Choices that are people or records (a Provider list, a list of practice members): not kept — the open form has them.
+  if (options?.length && namesList(options, recordWords, name)) {
+    options = undefined;
+    field = { ...field, format: field.format || had?.format || 'a person or record from its list — open it to see them' };
+  }
   fields.set(name.toLowerCase(), {
     name,
     kind: had && had.kind !== 'other' && field.kind === 'other' ? had.kind : options?.length && field.kind === 'text' ? 'dropdown' : field.kind,

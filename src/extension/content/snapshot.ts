@@ -2,6 +2,7 @@ import type { DialogInfo, ElementInfo, ElementRisk, PageSnapshot, ReadMode } fro
 import type { FindResult, TextResult } from '../messaging/protocol';
 import {
   visualLabel,
+  visualLabelInfo,
   DOC_ID,
   accessibleName,
   collectInteractive,
@@ -61,6 +62,12 @@ export function describeElement(el: Element): ElementInfo {
     info.href = shortHref(el.href);
   } else if (isHTML(el) && el.isContentEditable) {
     info.value = clip((el.innerText ?? '').trim(), 200);
+  }
+
+  // Required as the page shows it: aria-required, or a “*” by its label (a styled dropdown such as OctansCare's
+  // “Provider *” has no required attribute — the crawl's form map missed it; the live form reader saw it).
+  if (!info.required && (isInput(el) || isTextArea(el) || isSelect(el) || el.getAttribute('role') === 'combobox')) {
+    if (el.getAttribute('aria-required') === 'true' || visualLabelInfo(isInput(el) && pickerOf(el) ? pickerOf(el)! : el).required) info.required = true;
   }
 
   const ariaChecked = el.getAttribute('aria-checked');

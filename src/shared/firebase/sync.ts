@@ -117,6 +117,8 @@ export async function forgetLocalData(): Promise<void> {
   await removeByPrefix('wa.crawl.');
   // A request's replay steps may name the account's patients.
   await removeItem('wa.recipes');
+  // The last account's knowledge as it was before a clean-up (its Undo): not the next account's to see.
+  await removeByPrefix('wa.kbCleanupBackup.');
 }
 
 async function deviceId(): Promise<string> {

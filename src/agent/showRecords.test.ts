@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { AppConfig, SiteProfile } from '@/shared/types/config';
 import { defaultConfig } from '@/shared/constants/defaults';
-import { BUILT_IN_STAMP } from '@/shared/constants/builtIn';
+import { BUILT_IN_AGENTS, BUILT_IN_SITES, BUILT_IN_STAMP } from '@/shared/constants/builtIn';
 import { normalizeConfig, normalizeSite } from '@/shared/storage/configStore';
 import { corrected, knowledgeSection, oneSlip, partForHere } from './planner/siteKnowledge';
 import { listsEveryControl } from './runtime/agentRun';
@@ -90,18 +90,32 @@ describe('the patient open here', () => {
 describe('the setup that comes with the extension', () => {
   const site = (config: AppConfig, url: string) => sitesFor(config, url)[0]?.name;
 
-  it('a new install knows both sites, with nothing to import', () => {
+  it('a new user gets the tools and the plain agents — no site and no knowledge (the user’s decision)', () => {
     const config = normalizeConfig(undefined);
+    expect(config.sites).toEqual([]);
+    expect(config.knowledgeBases).toEqual([]);
+    expect(site(config, 'https://pmstraining.vitonta.com/Patient/Patients')).toBeUndefined();
+    expect(config.agents.map((a) => a.id)).not.toEqual(expect.arrayContaining(['agent-indici']));
+    expect(config.agents.length).toBeGreaterThan(0);
+    expect(config.agents.every((a) => a.toolIds.length > 0)).toBe(true);
+  });
+
+  /** A user who had the built-in setup from an earlier version. */
+  const hadIt = (): AppConfig => {
+    const base = normalizeConfig(undefined);
+    return normalizeConfig({ ...base, sites: [...BUILT_IN_SITES], agents: [...base.agents, ...BUILT_IN_AGENTS], settings: { ...base.settings, builtInStamp: BUILT_IN_STAMP } });
+  };
+
+  it('a user who had it keeps it', () => {
+    const config = hadIt();
     expect(site(config, 'https://pmstraining.vitonta.com/Patient/Patients')).toBe('indici training');
     expect(site(config, 'https://inbox-app-dev.vitonta.com/x')).toBe('indici smart inbox');
-    expect(site(config, 'https://example.com/')).toBeUndefined();
     expect(config.agents.map((a) => a.id)).toEqual(expect.arrayContaining(['agent-indici', 'agent-smart-inbox']));
-    expect(config.sites.find((s) => s.id === 'site-smart-inbox')!.knowledge.length).toBeGreaterThan(20);
     expect(config.sites.find((s) => s.id === 'site_indici')!.patientPage?.at).toBe('/Home/accordionslider');
   });
 
   it('a new version brings it up to date and keeps what the user chose', () => {
-    const before = normalizeConfig(undefined);
+    const before = hadIt();
     const agent = before.agents.find((a) => a.id === 'agent-smart-inbox')!;
     const old: AppConfig = {
       ...before,
@@ -125,7 +139,7 @@ describe('the setup that comes with the extension', () => {
   });
 
   it('the same version leaves the user’s changes alone', () => {
-    const before = normalizeConfig(undefined);
+    const before = hadIt();
     const mine = { ...before, sites: before.sites.map((s) => (s.id === 'site-smart-inbox' ? { ...s, knowledge: [] } : s)) };
     expect(normalizeConfig(mine).sites.find((s) => s.id === 'site-smart-inbox')!.knowledge).toEqual([]);
   });
@@ -272,7 +286,9 @@ describe('an overview lists the search bar', () => {
 });
 
 describe('the tools as the model gets them', () => {
-  const config = normalizeConfig(undefined);
+  // A user who has the Smart Inbox's built-in agent (a new user no longer gets it).
+  const base = normalizeConfig(undefined);
+  const config = normalizeConfig({ ...base, sites: [...BUILT_IN_SITES], agents: [...base.agents, ...BUILT_IN_AGENTS] });
   const agent = config.agents.find((x) => x.id === 'agent-smart-inbox')!;
   const specs = toolSpecs([...buildToolset(agent, config, 'https://inbox-app-dev.vitonta.com/').tools, fillFormTool]);
 

@@ -298,6 +298,10 @@ export function editFormName(name: string, page: string): string {
   return page ? `${verb} — ${page}` : verb;
 }
 
+/** An address that is a file, not a page: a PDF, an export, an image, a blob or data URL. */
+export const isFileUrl = (url: string) =>
+  /^(blob|data):/i.test(url.trim()) || /\.(pdf|csv|xlsx?|docx?|pptx?|zip|png|jpe?g|gif|txt|xml|json)(?:[?#]|$)/i.test(url.trim()) || /^chrome-extension:\/\/mhjfbmdgcfjbbpaeojofohoefgiehjai\//i.test(url.trim());
+
 /** A page's kind from its address pattern: “/practice-members/:id” → “Practice members”. */
 export function templateName(template: string): string {
   const words = template
@@ -1171,6 +1175,8 @@ export class CrawlRun {
 
   /** Queues an address not seen before, and of a kind of page not read yet. */
   private enqueue(t: Target): boolean {
+    // A file (a PDF report, an export) is not a page: opening it as the next page left a PDF viewer in the tab.
+    if (isFileUrl(t.url)) return false;
     if (this.seenUrls.has(t.url)) return false;
     this.seenUrls.add(t.url);
     if (this.templates.has(templateOf(t.url)) || this.queue.some((q) => templateOf(q.url) === templateOf(t.url))) return false;
@@ -1206,7 +1212,7 @@ export class CrawlRun {
       // A field the form marks required (*): its rule lists it, whatever a save shows later.
       // The form's map: every field of a pop-up form, as it shows (its choices are added when the dropdown is read).
       if (formNow && (!NOT_A_FIELD.has(el.role) || !!el.picks) && !madeUpId(fieldName(label)))
-        noteField(this.formFields, formNow, { name: label, kind: fieldKind(el, !!el.options?.length), required: !!el.required || /\*\s*$/.test(label), ...(el.options?.length ? { options: el.options } : {}), ...(format ? { format } : {}), ...(tabNow ? { tab: tabNow } : {}) });
+        noteField(this.formFields, formNow, { name: label, kind: fieldKind(el, !!el.options?.length), required: !!el.required || /\*\s*$/.test(label), ...(el.options?.length ? { options: el.options } : {}), ...(format ? { format } : {}), ...(tabNow ? { tab: tabNow } : {}) }, this.recordWords);
       // (Its label's own “*” counts: OctansCare's “First Name *” has no required attribute.)
       if ((el.required || /\*\s*$/.test(label)) && (popup || capture.url)) this.noteRequired(this.formOf(popup, capture), label, 'marked required (*)', true);
       let acted = false;
@@ -1294,7 +1300,7 @@ export class CrawlRun {
             if (chosen) (filled++, (acted = true));
           }
         }
-        if (formNow && options.length && !madeUpId(fieldName(label))) noteField(this.formFields, formNow, { name: label, kind: 'dropdown', options: options.filter((o) => !PLACEHOLDER_CHOICE.test(o.trim())), ...(tabNow ? { tab: tabNow } : {}) });
+        if (formNow && options.length && !madeUpId(fieldName(label))) noteField(this.formFields, formNow, { name: label, kind: 'dropdown', options: options.filter((o) => !PLACEHOLDER_CHOICE.test(o.trim())), ...(tabNow ? { tab: tabNow } : {}) }, this.recordWords);
         if (['combobox', 'select'].includes(el.role) || el.type === 'date' || options.length)
           capture.fields.push(`${el.role === 'textbox' || el.role === 'button' ? (options.length ? 'dropdown' : el.role) : el.role} “${label}”${options.length ? ` options: ${options.slice(0, 25).join(', ')}${options.length > 25 ? ` (+${options.length - 25} more)` : ''}` : ''}${required}${chosen ? ` — test value chosen: ${chosen}` : failed ? ` — could not choose one (${failed.slice(0, 120)})` : ''}`);
         if (acted) await this.closeStray(popup, capture, `“${label}”`);
@@ -2930,7 +2936,16 @@ export class CrawlRun {
   private async newTab(tab: chrome.tabs.Tab, via: string): Promise<string> {
     await sleep(1200, this.abort.signal);
     const now = (await chrome.tabs.get(tab.id!).catch(() => null)) ?? tab;
-    const url = normalizeUrl(now.url || now.pendingUrl || '') ?? '';
+    const raw = now.url || now.pendingUrl || '';
+    // A PDF or a file the button opened (a “blob:” report, an export): written down, and its tab closed — the user
+    // found two PDF tabs left open after a crawl.
+    if (isFileUrl(raw) || !/^https?:/i.test(raw)) {
+      const agentTab0 = this.browser.currentTabId;
+      if (agentTab0 !== null) await chrome.tabs.update(agentTab0, { active: true }).catch(() => undefined);
+      await chrome.tabs.remove(tab.id!).catch(() => undefined);
+      return /pdf/i.test(raw) || /^blob:/i.test(raw) ? 'opens a PDF / document in a new tab' : 'opens a file or a blank tab (closed)';
+    }
+    const url = normalizeUrl(raw) ?? '';
     const agentTab = this.browser.currentTabId;
     if (agentTab !== null) await chrome.tabs.update(agentTab, { active: true }).catch(() => undefined);
     if (url && sameSite(url, this.state.host)) {

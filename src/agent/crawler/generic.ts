@@ -75,6 +75,8 @@ export function genericTitle(title: string, ctx: GenericContext = {}): string {
     .split(' ')
     .filter((w) => !gibberish(w.replace(/[^\p{L}]/gu, '')))
     .join(' ');
+  // “Dr Todd Keene” anywhere (glued to other words too: “FSMITHApproved Dr Todd Keene”): a title and the name after it.
+  t = t.replace(/(?:\b|(?<=\p{Ll}))(Dr|Mr|Mrs|Ms|Miss|Prof)\.?\s+\p{L}+(?:\s+\p{Lu}\p{L}+){0,2}/gu, ' ');
   t = tidy(t);
   // “Delete <a record>?” — the verb is what the pop-up is; the record is not.
   const confirm = original.match(CONFIRM);
@@ -89,6 +91,8 @@ export function genericTitle(title: string, ctx: GenericContext = {}): string {
   // “QR code — Richard Roe”, “Document Vault — John Stiles”: the part before the dash.
   const parts = t.split(/\s+[—–·]\s+|\s+-\s+/).filter(Boolean);
   if (parts.length > 1 && parts.slice(1).every((p) => nameLike(p, ctx.recordWords))) t = parts[0];
+  // “john roe — X-ray order”: the record's name first, the screen after it — the part after the dash.
+  else if (parts.length > 1 && nameLike(parts[0], ctx.recordWords) && !parts.slice(1).some((p) => nameLike(p, ctx.recordWords))) t = parts.slice(1).join(' — ');
   // What is left of a record's title once its code is gone (“Ana FLOW1016A-Smith” → “Ana”): a name, not a screen.
   // (“Journey — e459e660-…” is the Journey screen of one record: the part before a dash is the screen's name.)
   const leftName = t !== original && !/\s[—–·-]\s/.test(original) && t.split(' ').length <= 2 && !t.split(' ').some((w) => COMMON.has(w.toLowerCase()));
@@ -154,7 +158,11 @@ export function withoutNames(text: string, recordWords?: Set<string>): string {
   if (recordWords?.size) {
     // Two or more listed words in a row are one record's name.
     const parts = out.split(/(\s+)/);
-    const isRec = (w: string) => !!w.trim() && recordWords.has(w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''));
+    // Not a small or common word (“already on file for” — “on” and “file” are row words of a Tags list, not a name).
+    const isRec = (w: string) => {
+      const k = w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+      return k.length >= 3 && !STOPWORDS.has(k) && !COMMON.has(k) && !PLAIN.has(k) && recordWords.has(k);
+    };
     const kept: string[] = [];
     for (let i = 0; i < parts.length; ) {
       let j = i;
@@ -176,3 +184,24 @@ export function withoutNames(text: string, recordWords?: Set<string>): string {
   }
   return out;
 }
+
+/**
+ * A dropdown whose choices are people or records (“Jane Doe”, “Dr Todd Keene”, a list's rows): its choices are not
+ * kept in the knowledge — names would go to the model with every call. The open form shows them when needed.
+ */
+export function namesList(options: string[], recordWords?: Set<string>, label = ''): boolean {
+  if (options.length < 2) return false;
+  // Two capitalised words alone are not a person (“Red Flag”, “Annual Leave”, “Initial Consultation” were taken for
+  // names and lost): only a field about people, a title before the name, or the list's own records.
+  const aboutPeople = /\b(provider|practitioner|person|people|member|patient|client|customer|staff|user|assignee|assigned to|doctor|clinician|intern|mentor|owner|referrer|recipient|employee|contact|student|supervisor|manager)s?\b/i.test(label);
+  const named = options.filter((o) => {
+    const words = o.replace(/\s*\(.*?\)\s*/g, ' ').trim();
+    if (/^(Dr|Mr|Mrs|Ms|Miss|Prof)\.?\s/i.test(words)) return true;
+    if (recordOnly(words, recordWords)) return true;
+    return aboutPeople && nameLike(words, recordWords);
+  });
+  return named.length >= Math.max(2, options.length * 0.5);
+}
+
+/** Plain words of a message that a list's rows may hold too (“file”, “open”, “record”): never part of a name. */
+const PLAIN = new Set('file files open opened record records already exists exist instead correct check please found possible duplicate duplicates valid invalid character characters letters number numbers required missing choose select enter date time type status active inactive yes no none other'.split(' '));

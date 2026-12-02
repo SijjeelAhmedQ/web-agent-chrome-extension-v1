@@ -67,8 +67,10 @@ export function mergeConfig(current: AppConfig, raw: Partial<AppConfig>): { conf
 }
 
 /**
- * Brings in the setup that comes with the extension, once per version of it: its sites and agents are added or
- * brought up to date. What the user chose stays: the connection, the model, “Pick the model per task”, a site turned off.
+ * Keeps the setup that came with earlier versions of the extension (the Indici sites, their agents and shortcuts) up to
+ * date, once per version — only where the user has it already. A new user gets none of it: tools and the plain
+ * agents, no site and no knowledge (the user's decision, 2026-12-02 — every site is learned or added by its user).
+ * What the user chose stays: the connection, the model, “Pick the model per task”, a site turned off.
  */
 function withBuiltIns(config: AppConfig): AppConfig {
   if (config.settings.builtInStamp === BUILT_IN_STAMP) return config;
@@ -77,7 +79,6 @@ function withBuiltIns(config: AppConfig): AppConfig {
     const site = normalizeSite(built);
     const i = sites.findIndex((s) => s.id === site.id);
     if (i >= 0) sites[i] = { ...site, providerId: sites[i].providerId, model: sites[i].model, enabled: sites[i].enabled };
-    else sites.push(site);
   }
   const agents = [...config.agents];
   for (const built of BUILT_IN_AGENTS) {
@@ -85,9 +86,10 @@ function withBuiltIns(config: AppConfig): AppConfig {
     if (i >= 0) {
       const { name, description, avatar, instructions } = built;
       agents[i] = { ...agents[i], name, description, avatar, instructions, toolIds: [...new Set([...built.toolIds, ...agents[i].toolIds])] };
-    } else agents.push(built);
+    }
   }
-  const skills = [...config.skills.filter((s) => !BUILT_IN_SKILLS.some((b) => b.id === s.id)), ...BUILT_IN_SKILLS];
+  // A built-in shortcut the user has: kept up to date; none added.
+  const skills = config.skills.map((s) => BUILT_IN_SKILLS.find((b) => b.id === s.id) ?? s);
   return { ...config, sites, agents, skills, settings: { ...config.settings, builtInStamp: BUILT_IN_STAMP } };
 }
 
