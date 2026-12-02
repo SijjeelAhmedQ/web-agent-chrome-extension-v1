@@ -1,3 +1,5 @@
+import { formFor, formText } from '../crawler/formMap';
+import { knowledgeBaseFor } from '../crawler/merge';
 import { BrowserController, PageError, scriptableReason } from '@/extension/browser/controller';
 import type { ForegroundLock } from '@/extension/browser/foreground';
 import { BUILT_IN_TOOL_IDS } from '@/shared/constants/tools';
@@ -803,6 +805,9 @@ export class AgentRun {
       if (response.toolCalls.some((c) => byName.get(c.name)?.touchesPage)) {
         const known = await this.pageKnowledgeFor(ctx, toolset.sites);
         if (known) messages.push({ role: 'user', content: known });
+        // A form the crawl mapped is open now: its map (required fields, choices, formats, tabs) comes with it, once.
+        const form = await this.formMapFor(ctx);
+        if (form) messages.push({ role: 'user', content: form });
       }
       // Keep presence on whichever tab the agent is in now.
       void browser.setPresence(true);
@@ -825,6 +830,28 @@ export class AgentRun {
     this.pageKnowledge += `\n${text}`;
     this.knowledgeText += `\n${text}`;
     return `${PAGE_KNOWLEDGE}\n${text}`;
+  }
+
+  /** Forms whose map was given in this task (by name). */
+  private formsGiven = new Set<string>();
+
+  /**
+   * The map of a pop-up form open now, when the site's knowledge base has one and this task hasn't had it: what the
+   * agent needs to fill it in one go — every required field (other tabs too), each dropdown's choices, each format.
+   */
+  private async formMapFor(ctx: ToolContext): Promise<string> {
+    const url = (await ctx.browser.currentTab().catch(() => null))?.url ?? '';
+    const kb = knowledgeBaseFor(this.options.config, url);
+    if (!kb?.forms?.length) return '';
+    const { dialogs } = await ctx.browser.send({ kind: 'dialogs', waitMs: 100 }).catch(() => ({ dialogs: [] as { title: string }[] }));
+    const maps = dialogs
+      .map((d) => formFor(kb, d.title))
+      .filter((f): f is NonNullable<typeof f> => !!f && !this.formsGiven.has(f.name));
+    if (!maps.length) return '';
+    for (const f of maps) this.formsGiven.add(f.name);
+    const text = maps.map((f) => formText(f)).join('\n\n');
+    this.pageKnowledge += `\n${text}`;
+    return text;
   }
 
   /**

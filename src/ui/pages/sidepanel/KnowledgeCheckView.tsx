@@ -105,7 +105,7 @@ export function KnowledgeCheckView({ tab, onBack }: { tab: ActiveTab; onBack: ()
    */
   const fixOne = async (r: Row): Promise<boolean> => {
     const entry = latest()?.entries.find((e) => e.id === r.entryId);
-    if (!entry || entry.source !== 'crawl') {
+    if (!entry || (entry.source !== 'crawl' && entry.source !== 'task')) {
       setRow(r.entryId, { note: `${r.note} — written by you, so it is not changed: edit it in Sites → Knowledge.` });
       return false;
     }

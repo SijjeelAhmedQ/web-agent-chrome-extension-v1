@@ -3,9 +3,8 @@ import { RotateCcw, Sparkles } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { cleanByCode, cleanWithModel, type CleanupChange } from '@/agent/crawler/cleanup';
 import { createClient } from '@/agent/llm';
-import { resolveProvider } from '@/agent/runtime/agentRun';
+import { workerModel } from '@/agent/runtime/workerModel';
 import { meteredClient } from '@/agent/runtime/costLog';
-import { crawlerSettings } from '@/shared/constants/defaults';
 import { recordCall } from '@/shared/storage/costLedger';
 import { getItem, removeItem, setItem } from '@/shared/storage/storage';
 import type { AppConfig, KnowledgeBase, KnowledgeEntry } from '@/shared/types/config';
@@ -25,14 +24,7 @@ async function readBackup(kbId: string): Promise<Backup | null> {
 }
 
 /** The model the clean-up uses: the crawler's (Knowledge Gather Agent settings), else the default agent's. */
-function cleanupModel(config: AppConfig, kb: KnowledgeBase) {
-  const s = crawlerSettings(config.settings);
-  const own = s.providerId ? config.providers.find((p) => p.id === s.providerId) : undefined;
-  if (own) return { provider: own, model: s.model.trim() || own.defaultModel.trim() };
-  const agent = config.agents.find((a) => a.id === config.settings.defaultAgentId) ?? config.agents[0];
-  const r = resolveProvider(agent, config, kb.startUrl);
-  return { provider: r.provider, model: s.model.trim() || r.model };
-}
+const cleanupModel = (config: AppConfig, kb: KnowledgeBase) => workerModel(config, kb.startUrl);
 
 const WHAT: Record<CleanupChange['what'], string> = { merged: 'Merged', renamed: 'Made general', removed: 'Removed', shortened: 'Shortened', names: 'Names removed' };
 
@@ -58,7 +50,7 @@ export function KnowledgeCleanupButton({ kb }: { kb: KnowledgeBase }) {
   }, [kb.id, kb.updatedAt]);
 
   // Only what a crawl wrote — the user's own (by hand, from a file, or from before entries had a source) stay as they are.
-  const crawled = kb.entries.filter((e) => e.source === 'crawl');
+  const crawled = kb.entries.filter((e) => e.source === 'crawl' || e.source === 'task');
   const free = useMemo(() => (open ? cleanByCode(kb.entries) : null), [open, kb.entries]);
   const chars = crawled.reduce((n, e) => n + Math.min(e.content.length, 9000) + e.title.length, 0);
   let modelName = '';

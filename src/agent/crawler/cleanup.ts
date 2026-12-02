@@ -27,7 +27,7 @@ export interface CleanupResult {
  * The user's own: written by hand, from a file — or from before entries said where they came from (the user's
  * “Practice member form — Location, tabs and tags” has no source, and was merged away). Only a crawl's is changed.
  */
-const mine = (e: KnowledgeEntry) => e.source !== 'crawl';
+const mine = (e: KnowledgeEntry) => e.source !== 'crawl' && e.source !== 'task';
 
 /** A form's requirements under the one title the crawl writes them with: “Void invoice requirements” → “Void invoice — required fields”. */
 export function requiredTitle(title: string): string {

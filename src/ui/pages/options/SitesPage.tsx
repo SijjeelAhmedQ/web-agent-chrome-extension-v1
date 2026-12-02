@@ -473,6 +473,7 @@ function KnowledgeTab({ site }: { site: SiteProfile }) {
                 <span className="list-side" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
                   {k.source === 'hand' && <span className="pill">By hand</span>}
                   {k.source === 'md' && <span className="pill">From a file</span>}
+                  {k.source === 'task' && <span className="pill" title="Learned when you corrected the agent and the next try worked">From a task</span>}
                   <span className="pill">{KNOWLEDGE_KINDS[k.kind].label}</span>
                   <Switch size="small" checked={k.enabled} onChange={(v) => saveEntry({ ...k, enabled: v })} aria-label={`${k.title} ${k.enabled ? 'on' : 'off'}`} />
                 </span>

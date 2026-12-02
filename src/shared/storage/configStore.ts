@@ -235,6 +235,7 @@ export function normalizeKnowledgeBase(raw: Partial<KnowledgeBase>): KnowledgeBa
     ...(raw.lastCrawlAt ? { lastCrawlAt: raw.lastCrawlAt } : {}),
     ...(raw.coverage && typeof raw.coverage.seen === 'number' ? { coverage: raw.coverage } : {}),
     ...(raw.check && Array.isArray(raw.check.items) ? { check: raw.check } : {}),
+    ...(Array.isArray(raw.forms) && raw.forms.length ? { forms: raw.forms } : {}),
     createdAt: raw.createdAt ?? now,
     updatedAt: raw.updatedAt ?? now,
   };

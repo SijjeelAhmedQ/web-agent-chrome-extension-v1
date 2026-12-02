@@ -173,6 +173,14 @@ export const TurnView = memo(function TurnView({ turn, agent, agents, showAgent,
             )}
           </div>
         )}
+
+        {turn.learned && (
+          <div className="notice quiet turn-learned" role="status">
+            <span>
+              {turn.learned.updated ? 'Added to' : 'Learned for this site:'} “{turn.learned.title}” — the agent gets it right the first time next time. (Sites → Knowledge, “From a task”.)
+            </span>
+          </div>
+        )}
       </div>
     </article>
   );

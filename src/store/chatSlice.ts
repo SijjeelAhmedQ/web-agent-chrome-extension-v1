@@ -25,6 +25,8 @@ export interface Turn {
   approval: ApprovalPrompt | null;
   /** Team turns: the members working on it. */
   members?: MemberState[];
+  /** What this turn taught the site's knowledge (the user corrected the turn before, and this one worked). */
+  learned?: { title: string; updated: boolean };
 }
 
 function applyEvent(target: { task: TaskRecord | null; thinking: boolean; approval: ApprovalPrompt | null }, event: RunEvent) {
@@ -114,6 +116,10 @@ export const chatSlice = createSlice({
     memberEvent(state, action: PayloadAction<{ turnId: string; key: string; event: RunEvent }>) {
       const member = state.turns.find((t) => t.id === action.payload.turnId)?.members?.find((m) => m.key === action.payload.key);
       if (member) applyEvent(member, action.payload.event);
+    },
+    learned(state, action: PayloadAction<{ turnId: string; title: string; updated: boolean }>) {
+      const turn = state.turns.find((t) => t.id === action.payload.turnId);
+      if (turn) turn.learned = { title: action.payload.title, updated: action.payload.updated };
     },
     endTurn(state, action: PayloadAction<{ turnId: string; remember?: ChatMessage[] }>) {
       const turn = state.turns.find((t) => t.id === action.payload.turnId);

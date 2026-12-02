@@ -2,7 +2,7 @@ import { BrowserController, PageError } from '@/extension/browser/controller';
 import { describeCall } from '@/extension/browser/netWatch';
 import { crawlerSettings } from '@/shared/constants/defaults';
 import { recordCall } from '@/shared/storage/costLedger';
-import type { AgentConfig, AppConfig, CrawledPage, CrawlerSettings, CrawlHint, KnowledgeBase, KnowledgeEntry, ProviderConfig } from '@/shared/types/config';
+import type { AgentConfig, AppConfig, CrawledPage, CrawlerSettings, CrawlHint, FormField, FormSchema, KnowledgeBase, KnowledgeEntry, ProviderConfig } from '@/shared/types/config';
 import type { ClickResult } from '@/extension/messaging/protocol';
 import type { DialogInfo, ElementInfo, PageSnapshot } from '@/shared/types/page';
 import { sleep, uid } from '@/shared/utils';
@@ -13,6 +13,7 @@ import { meteredClient } from '../runtime/costLog';
 import { saveCrawl, type SavedCrawl } from './savedCrawl';
 import { modelHelp, viewLine, type HelpPage, type HelpStep } from './modelHelp';
 import { addProposals, entryKey, hostOf, OWN_RULE, type ProposedEntry } from './merge';
+import { fieldKind, fieldName, noteField, schemasOf } from './formMap';
 import { genericTitle, gibberish, hasScreenWord, rowWords, withoutNames, withoutValues } from './generic';
 import { budgetFor, pagePrompt, parseWritten, sitePrompt, type PageCapture } from './prompts';
 import { controlNames, dangerOf, fullAccessDanger, isTestContact, mentionsProtected, mergedControls, dummyFor, exampleIn, fieldFormat, formName, isSameScreen, sampleValue, SENDS } from './risk';
@@ -83,6 +84,8 @@ export interface CrawlState {
   stale?: StaleEntry[];
   /** What the model worked out where the code got stuck (kept with the knowledge base for the next crawl). */
   hints?: CrawlHint[];
+  /** Each pop-up form's map, written by code (kept with the knowledge base). */
+  forms?: FormSchema[];
   /** What was seen and clicked, and what was left and why — so nothing is left without saying (at the end). */
   coverage?: CrawlCoverage;
 }
@@ -284,6 +287,17 @@ export function recordNameOf(p: Pick<PageCapture, 'template' | 'title' | 'headin
   return '';
 }
 
+/**
+ * An edit pop-up named after the record it edits (“Edit — Red Flag (Person need assistance)”, or only “Edit”): named
+ * after its page instead (“Edit — Tags”) — one form, not one per record. “Edit practice member” names its kind: kept.
+ */
+export function editFormName(name: string, page: string): string {
+  const m = name.match(/^(edit|view|details?|update)(?:\s+[—–-]\s+.*)?$/i);
+  if (!m) return name;
+  const verb = m[1][0].toUpperCase() + m[1].slice(1).toLowerCase();
+  return page ? `${verb} — ${page}` : verb;
+}
+
 /** A page's kind from its address pattern: “/practice-members/:id” → “Practice members”. */
 export function templateName(template: string): string {
   const words = template
@@ -478,6 +492,8 @@ export class CrawlRun {
    * title every crawl (the model wrote “… requirements” anew each time: 12 entries for one form).
    */
   private required = new Map<string, { fields: Map<string, string>; said: Set<string> }>();
+  /** Each pop-up form's map (form → field → its kind, required, choices, format, tab), kept with the knowledge base. */
+  private formFields = new Map<string, Map<string, FormField>>();
   /** Pop-ups (title|tab) where filling the form again did not bring a missing button back: not filled again for the next. */
   private refillUseless = new Set<string>();
   /** Words of the records the pages list (their table rows): a pop-up named only by them is one record's. */
@@ -1175,6 +1191,9 @@ export class CrawlRun {
     let filled = 0;
     let dropdowns = 0;
     const radioGroups = new Set<string>();
+    // The pop-up's tab showing now: each field of its map says which tab it is on.
+    const tabNow = popup ? snap.elements.find((e) => e.role === 'tab' && e.selected && (!e.inDialog || popup.includes(e.inDialog) || e.inDialog.includes(popup)))?.name.trim() || undefined : undefined;
+    const formNow = popup ? this.formOf(popup, capture) : '';
     for (const el of snap.elements) {
       if (filled >= this.lim.fields || this.stopping) break;
       if (only && !only(el)) continue;
@@ -1185,6 +1204,9 @@ export class CrawlRun {
       const format = fieldFormat(el);
       if (format) this.noteFormat(popup, capture, label, format, !!el.required);
       // A field the form marks required (*): its rule lists it, whatever a save shows later.
+      // The form's map: every field of a pop-up form, as it shows (its choices are added when the dropdown is read).
+      if (formNow && (!NOT_A_FIELD.has(el.role) || !!el.picks) && !madeUpId(fieldName(label)))
+        noteField(this.formFields, formNow, { name: label, kind: fieldKind(el, !!el.options?.length), required: !!el.required || /\*\s*$/.test(label), ...(el.options?.length ? { options: el.options } : {}), ...(format ? { format } : {}), ...(tabNow ? { tab: tabNow } : {}) });
       // (Its label's own “*” counts: OctansCare's “First Name *” has no required attribute.)
       if ((el.required || /\*\s*$/.test(label)) && (popup || capture.url)) this.noteRequired(this.formOf(popup, capture), label, 'marked required (*)', true);
       let acted = false;
@@ -1272,6 +1294,7 @@ export class CrawlRun {
             if (chosen) (filled++, (acted = true));
           }
         }
+        if (formNow && options.length && !madeUpId(fieldName(label))) noteField(this.formFields, formNow, { name: label, kind: 'dropdown', options: options.filter((o) => !PLACEHOLDER_CHOICE.test(o.trim())), ...(tabNow ? { tab: tabNow } : {}) });
         if (['combobox', 'select'].includes(el.role) || el.type === 'date' || options.length)
           capture.fields.push(`${el.role === 'textbox' || el.role === 'button' ? (options.length ? 'dropdown' : el.role) : el.role} “${label}”${options.length ? ` options: ${options.slice(0, 25).join(', ')}${options.length > 25 ? ` (+${options.length - 25} more)` : ''}` : ''}${required}${chosen ? ` — test value chosen: ${chosen}` : failed ? ` — could not choose one (${failed.slice(0, 120)})` : ''}`);
         if (acted) await this.closeStray(popup, capture, `“${label}”`);
@@ -2238,7 +2261,7 @@ export class CrawlRun {
   private formOf(popup: string | undefined, capture: PageCapture): string {
     const page = this.pageNameOf(capture);
     if (!popup || popup === UNTITLED) return page;
-    return genericTitle(formName(popup, page), { page, testValues: this.madeUpValues(), recordWords: this.recordWords });
+    return editFormName(genericTitle(formName(popup, page), { page, testValues: this.madeUpValues(), recordWords: this.recordWords }), page);
   }
 
   /** A field a form requires (its * mark, or an error saying it is needed), or a rule it holds to, for its rule. */
@@ -3053,6 +3076,13 @@ export class CrawlRun {
       });
     }
     if (entries.length) this.addWritten(entries, [], this.state.startUrl);
+    // A field its save said is required (“Category is required”) is required in the map, though its label had no “*”.
+    for (const [form, r] of this.required)
+      for (const line of r.fields.values()) {
+        const name = line.match(/^- "([^"]+)" \(required\)/)?.[1];
+        if (name && this.formFields.get(form)?.has(fieldName(name).toLowerCase())) noteField(this.formFields, form, { name, kind: 'other', required: true });
+      }
+    if (this.formFields.size) this.set({ forms: schemasOf(this.formFields) });
     this.reportCoverage();
   }
 

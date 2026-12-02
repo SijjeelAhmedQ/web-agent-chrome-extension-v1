@@ -171,7 +171,7 @@ export interface KnowledgeEntry {
    * Where it came from: a Markdown file the user uploaded ('md') or written by hand ('hand') wins over what a crawl
    * learns — a later crawl never overwrites it. Unset: before this was kept.
    */
-  source?: 'md' | 'crawl' | 'hand';
+  source?: 'md' | 'crawl' | 'hand' | 'task';
 }
 
 /**
@@ -257,8 +257,36 @@ export interface KnowledgeBase {
   coverage?: CoverageSummary;
   /** The last knowledge check: entries tried on the live site — for its Knowledge correct %. */
   check?: KnowledgeCheck;
+  /** Each form's map (fields, required, choices, formats), written by the crawl's code. */
+  forms?: FormSchema[];
   createdAt: number;
   updatedAt: number;
+}
+
+/** One field of a form, as the crawl read it: its kind, whether it is required, its choices, its format and its tab. */
+export interface FormField {
+  name: string;
+  kind: 'text' | 'textarea' | 'number' | 'date' | 'time' | 'dropdown' | 'checkbox' | 'radio' | 'switch' | 'other';
+  required?: boolean;
+  /** A dropdown's or radio group's choices (at most 40). */
+  options?: string[];
+  /** What it takes, as the field shows it (“DD/MM/YYYY”, “e.g. ZZZ0016”, “latitude,longitude”). */
+  format?: string;
+  /** The tab of the form it is on (“Insurance”). */
+  tab?: string;
+}
+
+/**
+ * A form's map, written by the crawl's code (no model): every field with its kind, required mark, choices and format —
+ * what the agent reads before it fills the form, so it needn't open each dropdown or guess a format.
+ */
+export interface FormSchema {
+  /** The form's own name (a pop-up's title, without the record it was opened for). */
+  name: string;
+  fields: FormField[];
+  /** Its tabs, in order. */
+  tabs?: string[];
+  at: number;
 }
 
 /** One entry tried on the live site: still right, partly, wrong — or no verdict given. */

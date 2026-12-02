@@ -4,6 +4,7 @@ import { CrawlRun, type CrawlAnswer, type CrawlState, type OtherSite, type Stale
 import { hostOf, mergeIntoBase, newKnowledgeBase, withHints, type ProposedEntry } from '@/agent/crawler/merge';
 import { deleteSavedCrawl, type SavedCrawl } from '@/agent/crawler/savedCrawl';
 import { coverageSummary } from '@/shared/utils/maturity';
+import { withForms } from '@/agent/crawler/formMap';
 import { crawlerSettings } from '@/shared/constants/defaults';
 import type { CrawlerSettings, KnowledgeBase } from '@/shared/types/config';
 import { matchesSite } from '@/shared/utils';
@@ -74,7 +75,8 @@ export function useCrawler(tab: ActiveTab) {
     // What the crawl's model worked out where the code got stuck: kept for the next crawl (never sent to the chat agent).
     // Entries this crawl could not find again that the user ticked to remove (their page is gone).
     const remove = new Set((s.stale ?? []).filter((x) => x.remove).map((x) => x.entryId));
-    const hinted = withHints(out.kb, s.hints ?? []);
+    // Each form's map the crawl's code wrote (fields, required, choices, formats).
+    const hinted = withForms(withHints(out.kb, s.hints ?? []), s.forms);
     // How much of the site this crawl clicked, for the site's Coverage % (a crawl of one page doesn't replace a whole one's).
     const kb = s.coverage && s.coverage.seen >= (hinted.coverage?.seen ?? 0) * 0.5 ? { ...hinted, coverage: coverageSummary(s.coverage) } : hinted;
     return { ...out, kb: remove.size ? { ...kb, entries: kb.entries.filter((e) => !remove.has(e.id)) } : kb };
