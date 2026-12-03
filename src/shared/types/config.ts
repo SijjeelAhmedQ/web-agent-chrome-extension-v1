@@ -488,6 +488,11 @@ export interface Settings {
   knownToolIds?: string[];
   /** Which version of the setup that comes with the extension is in here (see builtIn). */
   builtInStamp?: string;
+  /**
+   * Knowledge bases the user deleted (their ids, newest last). Only these are deleted from the cloud: a knowledge base
+   * that is just missing in this browser (its data cleared, another account's data here) never deletes the cloud's.
+   */
+  deletedKnowledgeBaseIds?: string[];
   /** Edited descriptions and approval settings of built-in tools, by tool id. */
   toolOverrides?: Record<string, ToolOverride>;
   /** When a click does nothing, click again with a real mouse click (Chrome's debugger). */

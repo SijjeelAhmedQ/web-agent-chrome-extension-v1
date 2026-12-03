@@ -57,14 +57,29 @@ export function withLocal(remote: Omit<AppConfig, 'knowledgeBases'>, local: AppC
   // A connection only this browser has (with its key): kept, never dropped by what came down.
   const used = new Set(remote.providers.map((p) => mine(p)?.id).filter(Boolean));
   const onlyHere = local.providers.filter((l) => !remote.providers.some((p) => p.id === l.id) && !used.has(l.id));
+  // Knowledge bases deleted here or in another browser: both lists (one deleted here before the cloud's copy came).
+  const deleted = [...new Set([...(remote.settings?.deletedKnowledgeBaseIds ?? []), ...(local.settings.deletedKnowledgeBaseIds ?? [])])].slice(-200);
   const merged = {
     ...remote,
     knowledgeBases: local.knowledgeBases,
     providers: [...fromCloud, ...onlyHere],
     customTools: remote.customTools.map((t) => ({ ...t, headers: tool.get(t.id)?.headers ?? '' })),
-    settings: { ...remote.settings, ...(remote.settings?.voice ? { voice: { ...remote.settings.voice, key: local.settings.voice?.key ?? '' } } : {}) },
+    settings: {
+      ...remote.settings,
+      ...(remote.settings?.voice ? { voice: { ...remote.settings.voice, key: local.settings.voice?.key ?? '' } } : {}),
+      ...(deleted.length ? { deletedKnowledgeBaseIds: deleted } : {}),
+    },
   } as AppConfig;
   return normalizeConfig(merged);
+}
+
+/**
+ * The cloud's knowledge bases to delete: only those the user deleted here. One only missing here (this browser's data
+ * cleared, a page holding another account's data) stays in the cloud and comes back down on the next start.
+ */
+export function toDeleteInCloud(cloudIds: string[], config: AppConfig): string[] {
+  const deleted = new Set(config.settings.deletedKnowledgeBaseIds ?? []);
+  return cloudIds.filter((id) => deleted.has(id) && !config.knowledgeBases.some((k) => k.id === id));
 }
 
 /**
@@ -108,8 +123,14 @@ async function labelUser(fs: Firestore, uid: string): Promise<void> {
 /** Whose account the data in this browser is (set once its first sync is done). */
 const OWNER_KEY = 'wa.dataOwner';
 
-/** Everything of the last account in this browser, gone: its setup (with its API keys), history, crawls and costs. */
-export async function forgetLocalData(): Promise<void> {
+/**
+ * Everything of the last account in this browser, gone: its setup (with its API keys), history, crawls and costs.
+ * The browser is marked as the next account's first: a page still syncing for the last account (another tab or the
+ * side panel, which hears of the sign-out only later and still holds that account's token) sees the mark and stops —
+ * before, it sent the emptied setup up as that account's, and the cloud deleted all its knowledge (2026-12-02).
+ */
+export async function forgetLocalData(nextOwner: string): Promise<void> {
+  await setItem(OWNER_KEY, nextOwner);
   await saveConfig(normalizeConfig({}));
   await clearHistory();
   await removeItem(COST_LEDGER_KEY);
@@ -150,7 +171,25 @@ export async function startSync(uid: string, onStatus: (s: SyncStatus) => void =
   let applying = false;
   const fail = (err: unknown) => onStatus({ state: 'error', error: err instanceof Error ? err.message : String(err) });
 
+  // Checked before every write, up or down: this browser's data is still this account's. Another account signed in
+  // here (in another tab) — this page stops syncing and opens again as that account; nothing of either goes to the other.
+  let halted = false;
+  let stopAll: () => void = () => undefined;
+  const ours = async (): Promise<boolean> => {
+    if (halted) return false;
+    if ((await getItem<string>(OWNER_KEY)) !== uid) {
+      halted = true;
+      stopAll();
+      onStatus({ state: 'error', error: 'Another account signed in on this browser: this page stopped syncing.' });
+      if (typeof location !== 'undefined') location.reload();
+      return false;
+    }
+    // Signed out a moment ago: the sign-in screen stops this sync; nothing is written meanwhile.
+    return firebaseAuth().currentUser?.uid === uid;
+  };
+
   const pushConfig = async (config: AppConfig) => {
+    if (!(await ours())) return;
     const json = cloudConfig(config);
     const hash = fingerprint(json);
     const batch = writeBatch(fs);
@@ -173,9 +212,7 @@ export async function startSync(uid: string, onStatus: (s: SyncStatus) => void =
       sentParts.set(kb.id, parts);
       writes += parts + 1;
     }
-    // A knowledge base deleted here: deleted there too.
-    for (const id of [...sent.kbs.keys()]) {
-      if (config.knowledgeBases.some((k) => k.id === id)) continue;
+    for (const id of toDeleteInCloud([...sent.kbs.keys()], config)) {
       for (let i = 0; i < (sentParts.get(id) ?? 1); i++) batch.delete(doc(kbsRef, id, 'parts', String(i)));
       batch.delete(doc(kbsRef, id));
       sent.kbs.delete(id);
@@ -194,6 +231,7 @@ export async function startSync(uid: string, onStatus: (s: SyncStatus) => void =
   };
 
   const apply = async (next: AppConfig) => {
+    if (!(await ours())) return;
     applying = true;
     try {
       await saveConfig(next);
@@ -205,8 +243,10 @@ export async function startSync(uid: string, onStatus: (s: SyncStatus) => void =
   // 0. This browser's data belongs to another account (someone else signed in here before): none of it goes to this
   //    one — the history, knowledge, crawls, costs and API keys are cleared, and this account's own copy comes down.
   //    (Without this, a new account was filled with the last one's knowledge, history and costs.)
+  //    A browser no account had: this one's from now on (before anything is written, so every check above holds).
   const owner = await getItem<string>(OWNER_KEY);
-  if (owner && owner !== uid) await forgetLocalData();
+  if (owner && owner !== uid) await forgetLocalData(uid);
+  else if (!owner) await setItem(OWNER_KEY, uid);
 
   // 1. Start: the cloud's copy, or this browser's going up.
   onStatus({ state: 'syncing' });
@@ -227,22 +267,30 @@ export async function startSync(uid: string, onStatus: (s: SyncStatus) => void =
       sentParts.set(d.id, m.parts);
     }
     // Each knowledge base: the newer copy; one only here goes up, one only there comes down.
+    // One the user deleted (here or in another browser) stays deleted.
     const ids = new Set([...next.knowledgeBases.map((k) => k.id), ...cloudKbs.keys()]);
+    const deleted = new Set(next.settings.deletedKnowledgeBaseIds ?? []);
     next = {
       ...next,
-      knowledgeBases: [...ids].map((id) => {
+      knowledgeBases: [...ids].flatMap((id) => {
         const mine = next.knowledgeBases.find((k) => k.id === id);
         const theirs = cloudKbs.get(id);
-        if (!theirs) return mine!;
-        if (!mine) return theirs;
-        return (mine.updatedAt ?? 0) > (theirs.updatedAt ?? 0) ? mine : theirs;
+        if (!theirs) return [mine!];
+        if (!mine) return deleted.has(id) ? [] : [theirs];
+        return [(mine.updatedAt ?? 0) > (theirs.updatedAt ?? 0) ? mine : theirs];
       }),
     };
     // Two knowledge bases of one site (this browser's and another's, made apart): one, with the entries of both.
-    next = { ...next, knowledgeBases: oneBasePerSite(next.knowledgeBases) };
+    //    The one joined into the other is deleted in the cloud too.
+    const joined = oneBasePerSite(next.knowledgeBases);
+    const gone = next.knowledgeBases.filter((k) => !joined.some((j) => j.id === k.id)).map((k) => k.id);
+    next = {
+      ...next,
+      knowledgeBases: joined,
+      ...(gone.length ? { settings: { ...next.settings, deletedKnowledgeBaseIds: [...(next.settings.deletedKnowledgeBaseIds ?? []), ...gone].slice(-200) } } : {}),
+    };
     if (JSON.stringify(next) !== JSON.stringify(local)) await apply(next);
     await pushConfig(next);
-    await setItem(OWNER_KEY, uid);
     await labelUser(fs, uid).catch(() => undefined);
     onStatus({ state: 'synced', at: Date.now() });
   } catch (err) {
@@ -295,6 +343,7 @@ export async function startSync(uid: string, onStatus: (s: SyncStatus) => void =
   const histRef = collection(fs, 'users', uid, 'history');
   const sentTasks = new Map<string, string>();
   const pushHistory = async (tasks: TaskRecord[]) => {
+    if (!(await ours())) return;
     const finished = tasks.filter((t) => t.status !== 'running');
     const known = namesIn(finished.flatMap(taskTexts));
     const batch = writeBatch(fs);
@@ -313,10 +362,11 @@ export async function startSync(uid: string, onStatus: (s: SyncStatus) => void =
     const local = await loadHistory();
     const have = new Set(local.map((t) => t.id));
     const cloud = await getDocs(histRef);
+    const take = await ours();
     for (const d of cloud.docs) {
       const m = d.data() as { json: string; hash: string };
       sentTasks.set(d.id, m.hash);
-      if (!have.has(d.id)) await upsertTask(JSON.parse(m.json) as TaskRecord);
+      if (take && !have.has(d.id)) await upsertTask(JSON.parse(m.json) as TaskRecord);
     }
     await pushHistory(await loadHistory());
   } catch (err) {
@@ -334,8 +384,8 @@ export async function startSync(uid: string, onStatus: (s: SyncStatus) => void =
         const m = change.doc.data() as { json: string; hash: string; by: string };
         if (change.type === 'removed' || m.by === me || sentTasks.get(change.doc.id) === m.hash) continue;
         sentTasks.set(change.doc.id, m.hash);
-        void loadHistory()
-          .then((tasks) => (tasks.some((t) => t.id === change.doc.id) ? undefined : upsertTask(JSON.parse(m.json) as TaskRecord)))
+        void Promise.all([ours(), loadHistory()])
+          .then(([take, tasks]) => (!take || tasks.some((t) => t.id === change.doc.id) ? undefined : upsertTask(JSON.parse(m.json) as TaskRecord)))
           .catch(fail);
       }
     },
@@ -346,7 +396,7 @@ export async function startSync(uid: string, onStatus: (s: SyncStatus) => void =
   const costRef = doc(fs, 'users', uid, 'costs', me);
   let sentCosts = '';
   const pushCosts = async (ledger: CostLedger | undefined) => {
-    if (!ledger) return;
+    if (!ledger || !(await ours())) return;
     const json = JSON.stringify(ledger);
     const h = fingerprint(json);
     if (h === sentCosts) return;
@@ -362,7 +412,10 @@ export async function startSync(uid: string, onStatus: (s: SyncStatus) => void =
     costTimer = setTimeout(() => void pushCosts(ledger).catch(fail), 5_000);
   });
 
-  return () => {
+  let stopped = false;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
     if (timer) clearTimeout(timer);
     if (historyTimer) clearTimeout(historyTimer);
     if (costTimer) clearTimeout(costTimer);
@@ -373,6 +426,10 @@ export async function startSync(uid: string, onStatus: (s: SyncStatus) => void =
     unwatchCloudHistory();
     unwatchCosts();
   };
+  stopAll = stop;
+  // Another account came while this one was starting: nothing more of this one.
+  if (halted) stop();
+  return stop;
 }
 
 /** What the account's cloud copy holds next to this browser's — for the user to see that everything is there. */

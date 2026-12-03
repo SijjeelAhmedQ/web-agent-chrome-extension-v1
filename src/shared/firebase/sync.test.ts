@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { AppConfig, KnowledgeBase } from '@/shared/types/config';
 import { normalizeConfig } from '@/shared/storage/configStore';
-import { cloudConfig, oneBasePerSite, withLocal } from './sync';
+import { configActions, configSlice } from '@/store/configSlice';
+import { cloudConfig, oneBasePerSite, toDeleteInCloud, withLocal } from './sync';
 
 const kb = (id: string, updatedAt: number, entries: { title: string; source?: 'md' | 'crawl'; updatedAt: number }[]): KnowledgeBase =>
   ({ id, name: 'site', sites: ['site.test'], startUrl: '', enabled: true, neverClick: [], pages: [], createdAt: 0, updatedAt, entries: entries.map((e, i) => ({ id: `${id}${i}`, kind: 'rule', content: 'x', enabled: true, createdAt: 0, ...e })) }) as KnowledgeBase;
@@ -38,5 +39,40 @@ describe('the cloud copy of the setup', () => {
     expect(more).toHaveLength(0);
     expect(one.id).toBe('b');
     expect(one.entries.map((e) => `${e.title}:${e.source}`).sort()).toEqual(['New rule:undefined', 'Old rule:undefined', 'Tags are deactivated:md'].sort());
+  });
+});
+
+describe('deleting knowledge in the cloud', () => {
+  const withBases = (...ids: string[]) => ({ ...normalizeConfig({}), knowledgeBases: ids.map((id) => kb(id, 1, [])) });
+  const state = (config: AppConfig) => ({ config, hydrated: true, revision: 0 });
+
+  it('never deletes the cloud’s knowledge because this browser’s data was emptied (2026-12-02: an account lost its knowledge)', () => {
+    expect(toDeleteInCloud(['octans', 'indici'], normalizeConfig({}))).toEqual([]);
+  });
+
+  it('deletes in the cloud only the knowledge base the user deleted', () => {
+    const after = configSlice.reducer(state(withBases('octans', 'indici')), configActions.deleteKnowledgeBase('octans')).config;
+    expect(after.settings.deletedKnowledgeBaseIds).toEqual(['octans']);
+    expect(toDeleteInCloud(['octans', 'indici'], after)).toEqual(['octans']);
+  });
+
+  it('brings a deleted knowledge base back when it is added again', () => {
+    let s = configSlice.reducer(state(withBases('octans')), configActions.deleteKnowledgeBase('octans'));
+    s = configSlice.reducer(s, configActions.upsertKnowledgeBase(kb('octans', 2, [])));
+    expect(s.config.settings.deletedKnowledgeBaseIds).toEqual([]);
+    expect(toDeleteInCloud(['octans'], s.config)).toEqual([]);
+  });
+
+  it('a replaced setup deletes the bases it drops and keeps the ones it has', () => {
+    const s = configSlice.reducer(state(withBases('a', 'b')), configActions.replaceConfig(withBases('b', 'c')));
+    expect(s.config.settings.deletedKnowledgeBaseIds).toEqual(['a']);
+  });
+
+  it('keeps the deletions of both browsers', () => {
+    const local = withBases();
+    local.settings.deletedKnowledgeBaseIds = ['here'];
+    const remote = withBases();
+    remote.settings.deletedKnowledgeBaseIds = ['there'];
+    expect(withLocal(JSON.parse(cloudConfig(remote)), local).settings.deletedKnowledgeBaseIds?.sort()).toEqual(['here', 'there']);
   });
 });

@@ -32,7 +32,13 @@ export const configSlice = createSlice({
       state.hydrated = true;
     },
     replaceConfig(state, action: PayloadAction<AppConfig>) {
-      state.config = action.payload;
+      // The user replaced the setup (a file, a backup, a reset): the knowledge bases it drops are deleted (in the cloud
+      // too), the ones it has are not.
+      const next = action.payload;
+      const keep = new Set((next.knowledgeBases ?? []).map((k) => k.id));
+      const dropped = (state.config.knowledgeBases ?? []).map((k) => k.id).filter((id) => !keep.has(id));
+      const deleted = [...new Set([...(state.config.settings.deletedKnowledgeBaseIds ?? []), ...(next.settings.deletedKnowledgeBaseIds ?? []), ...dropped])].filter((id) => !keep.has(id)).slice(-200);
+      state.config = { ...next, settings: { ...next.settings, deletedKnowledgeBaseIds: deleted } };
       touch(state);
     },
     updateSettings(state, action: PayloadAction<Partial<Settings>>) {
@@ -161,10 +167,15 @@ export const configSlice = createSlice({
     upsertKnowledgeBase(state, action: PayloadAction<KnowledgeBase>) {
       state.config.knowledgeBases ??= [];
       upsert(state.config.knowledgeBases, { ...action.payload, updatedAt: Date.now() });
+      const gone = state.config.settings.deletedKnowledgeBaseIds;
+      if (gone?.includes(action.payload.id)) state.config.settings.deletedKnowledgeBaseIds = gone.filter((id) => id !== action.payload.id);
       touch(state);
     },
     deleteKnowledgeBase(state, action: PayloadAction<string>) {
       state.config.knowledgeBases = (state.config.knowledgeBases ?? []).filter((kb) => kb.id !== action.payload);
+      // The user deleted it: only a base named here is deleted from the cloud too (see sync.ts).
+      const gone = (state.config.settings.deletedKnowledgeBaseIds ?? []).filter((id) => id !== action.payload);
+      state.config.settings.deletedKnowledgeBaseIds = [...gone, action.payload].slice(-200);
       touch(state);
     },
     upsertBaseEntry(state, action: PayloadAction<{ baseId: string; entry: KnowledgeEntry }>) {
