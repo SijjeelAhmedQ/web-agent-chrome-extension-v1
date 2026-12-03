@@ -69,8 +69,8 @@ export function useCrawler(tab: ActiveTab) {
   /** The knowledge base with what was learned: the base it began with, plus the ticked entries. */
   const merged = useCallback((s: CrawlState, final: boolean) => {
     const base = baseRef.current!.kb;
-    // “Start fresh”: the old entries go only when the user saves — until then they stay, in case the crawl is dropped.
-    const from = final && modeRef.current === 'replace' ? { ...base, entries: [], neverClick: [], pages: [] } : base;
+    // “Start fresh”: the old entries (and form maps) go only when the user saves — until then they stay, in case the crawl is dropped.
+    const from = final && modeRef.current === 'replace' ? { ...base, entries: [], neverClick: [], pages: [], forms: [] } : base;
     const out = mergeIntoBase(from, s.proposals.filter((p) => p.selected), s.neverClick, s.pages);
     // What the crawl's model worked out where the code got stuck: kept for the next crawl (never sent to the chat agent).
     // Entries this crawl could not find again that the user ticked to remove (their page is gone).

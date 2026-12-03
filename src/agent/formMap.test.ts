@@ -88,11 +88,16 @@ describe('what is a list of people', () => {
     expect(namesList(['Annual Leave', 'Sick Leave', 'Bereavement Leave'], undefined, 'Leave type')).toBe(false);
     expect(namesList(['Dr Ann Lee', 'Dr Bo Kim'], undefined, 'Assigned')).toBe(true);
     expect(namesList(['mary major', 'john roe'], new Set(['mary', 'major', 'john', 'roe']), 'Pick')).toBe(true);
+    // A Category list whose choices are also words of the Tags list's rows: kinds, not people.
+    const rows = new Set(['red', 'flag', 'comms', 'clinical', 'alert']);
+    expect(namesList(['Red Flag', 'Comms', 'Clinical Alert'], rows, 'Category')).toBe(false);
+    expect(namesList(['Red Flag', 'Comms', 'Clinical Alert'], rows, 'Filter by category')).toBe(false);
+    expect(namesList(['Jesse Cleave', 'Todd Keene'], undefined, 'Provider type')).toBe(true);
   });
   it('a file is not a page', async () => {
     const { isFileUrl } = await import('./crawler/crawlRun');
-    for (const u of ['blob:https://x.com/1a2b', 'https://x.com/reports/r1.pdf', 'https://x.com/export.csv?d=1', 'data:application/pdf;base64,AA']) expect(isFileUrl(u)).toBe(true);
-    for (const u of ['https://x.com/patients', 'https://x.com/reports/1']) expect(isFileUrl(u)).toBe(false);
+    for (const u of ['blob:https://x.com/1a2b', 'https://x.com/reports/r1.pdf', 'https://x.com/export.csv?d=1', 'data:application/pdf;base64,AA', 'https://x.com/api/files/2ad-40/content', 'https://x.com/files/9/download?x=1']) expect(isFileUrl(u)).toBe(true);
+    for (const u of ['https://x.com/patients', 'https://x.com/reports/1', 'https://x.com/content', 'https://x.com/document-builder/templates']) expect(isFileUrl(u)).toBe(false);
   });
 });
 

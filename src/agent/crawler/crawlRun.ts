@@ -298,9 +298,14 @@ export function editFormName(name: string, page: string): string {
   return page ? `${verb} — ${page}` : verb;
 }
 
-/** An address that is a file, not a page: a PDF, an export, an image, a blob or data URL. */
+/** An address that is a file, not a page: a PDF, an export, an image, a blob or data URL, a server's API / file
+ *  address (“/api/files/<id>/content” was crawled as a page, and its screenshot sent to the model). */
 export const isFileUrl = (url: string) =>
-  /^(blob|data):/i.test(url.trim()) || /\.(pdf|csv|xlsx?|docx?|pptx?|zip|png|jpe?g|gif|txt|xml|json)(?:[?#]|$)/i.test(url.trim()) || /^chrome-extension:\/\/mhjfbmdgcfjbbpaeojofohoefgiehjai\//i.test(url.trim());
+  /^(blob|data):/i.test(url.trim()) ||
+  /\.(pdf|csv|xlsx?|docx?|pptx?|zip|png|jpe?g|gif|txt|xml|json)(?:[?#]|$)/i.test(url.trim()) ||
+  /^https?:\/\/[^/]+\/api\//i.test(url.trim()) ||
+  /\/files?\/[^/?#]+\/(content|download|raw)(?:[/?#]|$)/i.test(url.trim()) ||
+  /^chrome-extension:\/\/mhjfbmdgcfjbbpaeojofohoefgiehjai\//i.test(url.trim());
 
 /** A page's kind from its address pattern: “/practice-members/:id” → “Practice members”. */
 export function templateName(template: string): string {
@@ -830,7 +835,46 @@ export class CrawlRun {
     });
   }
 
+  /**
+   * A file the site opens late (a “blob:” PDF a preview opens after the click is over) came to the front, the crawl's
+   * tab was hidden behind it, and its pop-ups opened empty: 15 pages lost their forms. While exploring, any file tab
+   * the crawl's tab opens is closed and the crawl's tab is brought back to the front.
+   */
+  private guardFileTabs(): () => void {
+    if (typeof chrome === 'undefined' || !chrome.tabs?.onCreated) return () => undefined;
+    const close = (t: chrome.tabs.Tab) => {
+      const agent = this.browser.currentTabId;
+      if (agent === null || t.id === undefined || t.id === agent) return;
+      const url = t.url || t.pendingUrl || '';
+      if (!url || !isFileUrl(url)) return;
+      // Only the crawl's own files: opened by its tab, or (no opener known) a file of the site being crawled.
+      if (t.openerTabId !== agent && !(t.openerTabId === undefined && this.state.host && url.includes(this.state.host))) return;
+      void chrome.tabs.remove(t.id).catch(() => undefined);
+      void chrome.tabs.update(agent, { active: true }).catch(() => undefined);
+      this.log(`A file opened in a new tab (${url.slice(0, 60)}) — closed, so the crawl's tab stays in front.`);
+    };
+    const created = (t: chrome.tabs.Tab) => close(t);
+    const updated = (_id: number, info: { url?: string }, t: chrome.tabs.Tab) => {
+      if (info.url) close(t);
+    };
+    chrome.tabs.onCreated.addListener(created);
+    chrome.tabs.onUpdated.addListener(updated);
+    return () => {
+      chrome.tabs.onCreated.removeListener(created);
+      chrome.tabs.onUpdated.removeListener(updated);
+    };
+  }
+
   private async explore() {
+    const unguard = this.guardFileTabs();
+    try {
+      await this.exploreLoop();
+    } finally {
+      unguard();
+    }
+  }
+
+  private async exploreLoop() {
     if (!this.exploreStart) this.exploreStart = Date.now();
     while (!this.stopping) {
       await this.gate();
@@ -1300,7 +1344,7 @@ export class CrawlRun {
             if (chosen) (filled++, (acted = true));
           }
         }
-        if (formNow && options.length && !madeUpId(fieldName(label))) noteField(this.formFields, formNow, { name: label, kind: 'dropdown', options: options.filter((o) => !PLACEHOLDER_CHOICE.test(o.trim())), ...(tabNow ? { tab: tabNow } : {}) }, this.recordWords);
+        if (formNow && options.length && !madeUpId(fieldName(label))) noteField(this.formFields, formNow, { name: label, kind: 'dropdown', required: !!el.required || /\*\s*$/.test(label), options: options.filter((o) => !PLACEHOLDER_CHOICE.test(o.trim())), ...(tabNow ? { tab: tabNow } : {}) }, this.recordWords);
         if (['combobox', 'select'].includes(el.role) || el.type === 'date' || options.length)
           capture.fields.push(`${el.role === 'textbox' || el.role === 'button' ? (options.length ? 'dropdown' : el.role) : el.role} “${label}”${options.length ? ` options: ${options.slice(0, 25).join(', ')}${options.length > 25 ? ` (+${options.length - 25} more)` : ''}` : ''}${required}${chosen ? ` — test value chosen: ${chosen}` : failed ? ` — could not choose one (${failed.slice(0, 120)})` : ''}`);
         if (acted) await this.closeStray(popup, capture, `“${label}”`);
@@ -2631,8 +2675,9 @@ export class CrawlRun {
         const hints = [...errs.fields.map((x) => x.error), ...errs.messages, ...said, ...appeared];
         const n = (tries.get(id) ?? 0) + 1;
         tries.set(id, n);
-        // A field it may leave empty that is refused again and again (a code with a check digit): left empty.
-        if (n >= 3 && !e.required && !isDropdown(e) && e.value?.trim()) {
+        // A field it may leave empty that is refused again (a code with a check digit: NHI “LRF7007” taken, the site's
+        // own “ZZZ0016” failing its check): left empty after the second refusal — a third try only cost time.
+        if (n >= 2 && !e.required && !isDropdown(e) && e.value?.trim()) {
           await this.browser.send({ kind: 'clear', id: e.id, highlight: this.o.config.settings.highlightActions }).catch(() => undefined);
           done.push(`“${labelOf(e) || e.label || e.role}” left empty (not required, its value kept being refused)`);
           continue;

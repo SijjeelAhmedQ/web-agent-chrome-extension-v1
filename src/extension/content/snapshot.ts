@@ -66,8 +66,12 @@ export function describeElement(el: Element): ElementInfo {
 
   // Required as the page shows it: aria-required, or a “*” by its label (a styled dropdown such as OctansCare's
   // “Provider *” has no required attribute — the crawl's form map missed it; the live form reader saw it).
-  if (!info.required && (isInput(el) || isTextArea(el) || isSelect(el) || el.getAttribute('role') === 'combobox')) {
-    if (el.getAttribute('aria-required') === 'true' || visualLabelInfo(isInput(el) && pickerOf(el) ? pickerOf(el)! : el).required) info.required = true;
+  // A dropdown drawn as a button (Mantine's Select: OctansCare's Provider is a <button aria-haspopup="listbox"
+  // aria-required="true">) is a field too — left out here, Provider never showed as required in the form maps.
+  const dropButton = isButton(el) && /^(listbox|true)$/.test(el.getAttribute('aria-haspopup') ?? '') && !!el.id && !!document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+  if (!info.required && el.getAttribute('aria-required') === 'true') info.required = true;
+  if (!info.required && (isInput(el) || isTextArea(el) || isSelect(el) || el.getAttribute('role') === 'combobox' || dropButton)) {
+    if (visualLabelInfo(isInput(el) && pickerOf(el) ? pickerOf(el)! : el).required) info.required = true;
   }
 
   const ariaChecked = el.getAttribute('aria-checked');

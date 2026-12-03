@@ -191,6 +191,9 @@ export function withoutNames(text: string, recordWords?: Set<string>): string {
  */
 export function namesList(options: string[], recordWords?: Set<string>, label = ''): boolean {
   if (options.length < 2) return false;
+  // A field that sorts things (Category, Type, Status…) lists kinds, not people — its choices are also words of a list's
+  // rows (the Tags list shows each tag's category), which made “Red Flag, Comms…” look like the list's records and lost them.
+  if (/\b(category|categories|type|types|status|kind|group|class|colou?r|flag|priority|tag|tags|unit|method|reason|source|mode|level|stage|channel|format|language|gender|ethnicity|country|region|frequency)\b/i.test(label) && !/\b(provider|practitioner|person|member|patient|client|staff|user|doctor|clinician|intern|mentor|student|employee)s?\b/i.test(label)) return false;
   // Two capitalised words alone are not a person (“Red Flag”, “Annual Leave”, “Initial Consultation” were taken for
   // names and lost): only a field about people, a title before the name, or the list's own records.
   const aboutPeople = /\b(provider|practitioner|person|people|member|patient|client|customer|staff|user|assignee|assigned to|doctor|clinician|intern|mentor|owner|referrer|recipient|employee|contact|student|supervisor|manager)s?\b/i.test(label);
