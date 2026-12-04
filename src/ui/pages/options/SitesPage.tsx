@@ -17,6 +17,7 @@ import { NamedIcon } from '../../components/icons';
 import { AvatarStack, EmptyBlock, FieldLabel, PageHeader, Section } from './parts';
 import { SkillEditor } from './SkillsPage';
 import { CustomToolEditor } from './ToolsPage';
+import { useAccount } from '../../hooks/useAccount';
 import { ModelPicker } from '../../components/ModelPicker';
 import { useActionModels } from '../../hooks/useModelList';
 import { FitList, SectionGroup } from './layout';
@@ -630,7 +631,7 @@ const toolLabel = (key: string, customTools: CustomToolConfig[]) => {
 };
 
 function AgentsTab({ site }: { site: SiteProfile }) {
-  const { agents } = useAppSelector((s) => s.config.config);
+  const { agents, skills } = useAppSelector((s) => s.config.config);
   const { update } = useSiteSwitches(site);
   // One agent's switches are open at a time; the first chosen agent's to begin with.
   const [expanded, setExpanded] = useState<string | null>(site.agentIds[0] ?? null);
@@ -670,7 +671,7 @@ function AgentsTab({ site }: { site: SiteProfile }) {
                 <AgentAvatar avatar={a.avatar} size={30} />
                 <span className="list-main">
                   <span className="list-title">{a.name}</span>
-                  <span className="list-desc">{a.description || `${a.skillIds.length} skills · ${a.toolIds.length} tools`}</span>
+                  <span className="list-desc">{a.description || `${a.skillIds.filter((id) => skills.some((s) => s.id === id)).length} skills · ${a.toolIds.length} tools`}</span>
                 </span>
                 {on &&
                   (first ? (
@@ -931,6 +932,8 @@ function ToolsTab({ site }: { site: SiteProfile }) {
   const { modal, message } = App.useApp();
   const sw = useSiteSwitches(site);
   const [editing, setEditing] = useState<{ tool: CustomToolConfig; isNew: boolean } | null>(null);
+  // Tools are one list for everyone: only a Super Admin makes or changes one (adding an existing one here is anyone's).
+  const canEditTools = useAccount()?.superAdmin ?? false;
   const own = site.customToolIds.map((id) => customTools.find((t) => t.id === id)).filter((t): t is CustomToolConfig => !!t);
   const others = customTools.filter((t) => !site.customToolIds.includes(t.id));
   const siteAgents = site.agentIds.map((id) => agents.find((a) => a.id === id)).filter((a): a is AgentConfig => !!a);
@@ -1017,9 +1020,11 @@ function ToolsTab({ site }: { site: SiteProfile }) {
             />
           )}
           <span className="spacer" />
-          <Button icon={<Plus size={15} />} onClick={() => setEditing({ tool: blank(), isNew: true })}>
-            New custom tool
-          </Button>
+          {canEditTools && (
+            <Button icon={<Plus size={15} />} onClick={() => setEditing({ tool: blank(), isNew: true })}>
+              New custom tool
+            </Button>
+          )}
         </div>
         <FitList label="Custom tools">
         {own.map((t) => (
@@ -1081,6 +1086,7 @@ function ToolsTab({ site }: { site: SiteProfile }) {
       <CustomToolEditor
         value={editing}
         siteName={site.name}
+        readOnly={!canEditTools}
         existingNames={new Set([...BUILT_IN_TOOLS.map((t) => t.id), 'load_skill', 'site_knowledge', ...customTools.filter((t) => t.id !== editing?.tool.id).map((t) => t.name)])}
         onClose={() => setEditing(null)}
         onSave={(tool) => {

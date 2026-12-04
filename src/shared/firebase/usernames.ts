@@ -53,9 +53,14 @@ export async function signUp(email: string, username: string, password: string):
   await sendEmailVerification(cred.user);
 }
 
-/** Signs in with a username or an e-mail. */
+/** Signs in with a username or an e-mail — not into an account an admin made inactive (signed out again at once). */
 export async function signIn(identifier: string, password: string): Promise<void> {
-  await signInWithEmailAndPassword(firebaseAuth(), await emailFor(identifier), password);
+  const cred = await signInWithEmailAndPassword(firebaseAuth(), await emailFor(identifier), password);
+  const profile = await getDoc(doc(getFirestore(firebaseApp()), 'profiles', cred.user.uid)).catch(() => null);
+  if (profile?.data()?.disabled === true) {
+    await signOut(firebaseAuth()).catch(() => undefined);
+    throw Object.assign(new Error('inactive'), { code: 'web-agent/inactive' });
+  }
 }
 
 /**

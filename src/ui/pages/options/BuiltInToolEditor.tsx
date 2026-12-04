@@ -1,4 +1,4 @@
-import { Button, Checkbox, Collapse, Drawer, Input, Switch } from 'antd';
+import { Button, Checkbox, Collapse, ConfigProvider, Drawer, Input, Switch } from 'antd';
 import { RotateCcw } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { BROWSER_TOOLS } from '@/agent/tools/browserTools';
@@ -39,8 +39,11 @@ const WHEN_IT_ASKS: Record<ToolMeta['risk'], string> = {
   sensitive: 'With “Smart” approvals it asks before anything that buys, pays, sends, deletes, submits a form or changes account settings.',
 };
 
-/** View everything the model is told about a built-in tool, and change it. */
-export function BuiltInToolEditor({ meta, onClose }: { meta: ToolMeta | null; onClose: () => void }) {
+/**
+ * View everything the model is told about a built-in tool, and change it — a Super Admin, for everyone (readOnly: anyone
+ * else sees it, and still picks which of their agents have it).
+ */
+export function BuiltInToolEditor({ meta, onClose, readOnly = false }: { meta: ToolMeta | null; onClose: () => void; readOnly?: boolean }) {
   const dispatch = useAppDispatch();
   const { agents, settings } = useAppSelector((s) => s.config.config);
   const tool = useMemo(() => BROWSER_TOOLS.find((t) => t.name === meta?.id) ?? null, [meta]);
@@ -96,6 +99,13 @@ width={fit ? 'min(980px, 94vw)' : 640}
         </span>
       }
       footer={
+        readOnly ? (
+          <div className="drawer-foot">
+            <span className="muted small">Only a Super Admin changes tools.</span>
+            <span className="spacer" />
+            <Button onClick={onClose}>Close</Button>
+          </div>
+        ) : (
         <div className="drawer-foot">
           {(saved || edited) && (
             <Button type="text" icon={<RotateCcw size={14} />} onClick={() => setDraft({})}>
@@ -108,8 +118,10 @@ width={fit ? 'min(980px, 94vw)' : 640}
             Save changes
           </Button>
         </div>
+        )
       }
     >
+      <ConfigProvider componentDisabled={readOnly}>
       <div className="drawer-cols-wrap">
       <div className="form-stack drawer-cols">
         <div className="drawer-col">
@@ -171,11 +183,11 @@ width={fit ? 'min(980px, 94vw)' : 640}
         </div>
 
         <div className="fill">
-          <FieldLabel hint={enabled ? undefined : 'Switched off for all agents'}>Agents with this tool</FieldLabel>
+          <FieldLabel hint={enabled ? undefined : 'Switched off for you (Tools list)'}>Agents with this tool</FieldLabel>
           <FitList className="check-list" label="Agents" estimate={44}>
             {agents.map((a) => (
               <label key={a.id} className="check-row compact">
-                <Checkbox checked={a.toolIds.includes(meta.id)} onChange={(e) => dispatch(configActions.toggleToolForAgent({ agentId: a.id, toolId: meta.id, on: e.target.checked }))} />
+                <Checkbox disabled={false} checked={a.toolIds.includes(meta.id)} onChange={(e) => dispatch(configActions.toggleToolForAgent({ agentId: a.id, toolId: meta.id, on: e.target.checked }))} />
                 <AgentAvatar avatar={a.avatar} size={22} />
                 <span className="check-title">{a.name}</span>
               </label>
@@ -197,6 +209,7 @@ width={fit ? 'min(980px, 94vw)' : 640}
         </div>
       </div>
       </div>
+      </ConfigProvider>
     </Drawer>
   );
 }

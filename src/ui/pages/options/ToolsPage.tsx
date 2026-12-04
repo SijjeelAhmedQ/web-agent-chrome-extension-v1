@@ -1,4 +1,4 @@
-import { App, Button, Checkbox, Collapse, Drawer, Input, Popover, Segmented, Select, Switch } from 'antd';
+import { App, Button, Checkbox, Collapse, ConfigProvider, Drawer, Input, Popover, Segmented, Select, Switch } from 'antd';
 import { Plus, Trash2, Webhook, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { customTool, TOOL_NAME_PATTERN } from '@/agent/tools/customTools';
@@ -11,6 +11,7 @@ import { configActions } from '@/store/configSlice';
 import { AgentAvatar } from '../../components/Brand';
 import { NamedIcon } from '../../components/icons';
 import { BuiltInToolEditor } from './BuiltInToolEditor';
+import { useAccount } from '../../hooks/useAccount';
 import { AvatarStack, EmptyBlock, FieldLabel, PageHeader } from './parts';
 import { Accordion, FitList, useFitMode } from './layout';
 
@@ -54,6 +55,8 @@ export function ToolsPage() {
   const { modal, message } = App.useApp();
   const [editing, setEditing] = useState<{ tool: CustomToolConfig; isNew: boolean } | null>(null);
   const [viewing, setViewing] = useState<ToolMeta | null>(null);
+  // One tool list for everyone: only a Super Admin adds, edits or deletes; anyone switches a tool off for themselves.
+  const canEdit = useAccount()?.superAdmin ?? false;
 
   const setEnabled = (id: string, on: boolean) =>
     dispatch(configActions.updateSettings({ disabledToolIds: on ? settings.disabledToolIds.filter((t) => t !== id) : [...settings.disabledToolIds, id] }));
@@ -67,11 +70,17 @@ export function ToolsPage() {
     <>
       <PageHeader
         title="Tools"
-        description="What agents can do. Built-in browser tools work on any website; custom tools connect agents to your own services. Open a tool to see and edit what the agent is told about it."
+        description={
+          canEdit
+            ? 'What agents can do — one list for every user: what you add or change here, everyone gets. Each user can still switch a tool off for themselves.'
+            : 'What agents can do. The tools are the same for every user and only a Super Admin changes them; you can switch one off for yourself and choose which of your agents use it.'
+        }
         actions={
-          <Button icon={<Plus size={16} />} onClick={() => setEditing({ tool: newTool(), isNew: true })}>
-            New custom tool
-          </Button>
+          canEdit && (
+            <Button icon={<Plus size={16} />} onClick={() => setEditing({ tool: newTool(), isNew: true })}>
+              New custom tool
+            </Button>
+          )
         }
       />
 
@@ -95,7 +104,7 @@ export function ToolsPage() {
                 className={`tool-row clickable ${on ? '' : 'is-off'}`}
                 role="button"
                 tabIndex={0}
-                aria-label={`${t.label} — view and edit`}
+                aria-label={`${t.label} — ${canEdit ? 'view and edit' : 'view'}`}
                 onClick={() => setViewing(t)}
                 onKeyDown={(e) => e.key === 'Enter' && setViewing(t)}
               >
@@ -113,7 +122,7 @@ export function ToolsPage() {
                   {override?.alwaysAsk && <span className="pill warning">Always asks</span>}
                   <span className={`pill ${RISK[t.risk].cls}`}>{RISK[t.risk].label}</span>
                   <AssignPopover toolId={t.id} agents={agents} />
-                  <Switch size="small" checked={on} onChange={(v) => setEnabled(t.id, v)} aria-label={`${t.label} ${on ? 'on' : 'off'} for all agents`} />
+                  <Switch size="small" checked={on} onChange={(v) => setEnabled(t.id, v)} aria-label={`${t.label} ${on ? 'on' : 'off'} for you`} />
                 </span>
               </div>
             );
@@ -130,7 +139,12 @@ export function ToolsPage() {
             children: (
               <FitList className="list-card" label="Custom tools">
         {customTools.length === 0 ? (
-          <EmptyBlock icon={<Webhook size={20} />} title="No custom tools" text="Give agents new abilities by connecting an endpoint." action={<Button onClick={() => setEditing({ tool: newTool(), isNew: true })}>Create a tool</Button>} />
+          <EmptyBlock
+            icon={<Webhook size={20} />}
+            title="No custom tools"
+            text={canEdit ? 'Give agents new abilities by connecting an endpoint.' : 'A Super Admin hasn’t added any yet.'}
+            action={canEdit ? <Button onClick={() => setEditing({ tool: newTool(), isNew: true })}>Create a tool</Button> : undefined}
+          />
         ) : (
           customTools.map((t) => (
             <div key={t.id} className="tool-row clickable" role="button" tabIndex={0} onClick={() => setEditing({ tool: t, isNew: false })} onKeyDown={(e) => e.key === 'Enter' && setEditing({ tool: t, isNew: false })}>
@@ -163,10 +177,11 @@ export function ToolsPage() {
         ]}
       />
 
-      <BuiltInToolEditor meta={viewing} onClose={() => setViewing(null)} />
+      <BuiltInToolEditor meta={viewing} onClose={() => setViewing(null)} readOnly={!canEdit} />
 
       <CustomToolEditor
         value={editing}
+        readOnly={!canEdit}
         existingNames={new Set([...BUILT_IN_TOOLS.map((t) => t.id), 'load_skill', ...customTools.filter((t) => t.id !== editing?.tool.id).map((t) => t.name)])}
         onClose={() => setEditing(null)}
         onSave={(tool, agentIds) => {
@@ -215,9 +230,11 @@ interface EditorProps {
   onDelete: (tool: CustomToolConfig) => void;
   /** Editing a site's tool: every agent gets it on that site. */
   siteName?: string;
+  /** Not a Super Admin: shown, not changed (the shared tool list is theirs to change). */
+  readOnly?: boolean;
 }
 
-export function CustomToolEditor({ value, existingNames, onClose, onSave, onDelete, siteName }: EditorProps) {
+export function CustomToolEditor({ value, existingNames, onClose, onSave, onDelete, siteName, readOnly = false }: EditorProps) {
   const agents = useAppSelector((s) => s.config.config.agents);
   const [draft, setDraft] = useState<CustomToolConfig | null>(null);
   const [assigned, setAssigned] = useState<string[]>([]);
@@ -255,6 +272,13 @@ width={fit ? 'min(980px, 94vw)' : 640}
       rootClassName="fit-drawer"
       title={value.isNew ? 'New custom tool' : draft.label || draft.name}
       footer={
+        readOnly ? (
+          <div className="drawer-foot">
+            <span className="muted small">Only a Super Admin changes tools.</span>
+            <span className="spacer" />
+            <Button onClick={onClose}>Close</Button>
+          </div>
+        ) : (
         <div className="drawer-foot">
           {!value.isNew && (
             <Button danger type="text" icon={<Trash2 size={14} />} onClick={() => onDelete(value.tool)}>
@@ -267,8 +291,10 @@ width={fit ? 'min(980px, 94vw)' : 640}
             {value.isNew ? 'Create tool' : 'Save changes'}
           </Button>
         </div>
+        )
       }
     >
+      <ConfigProvider componentDisabled={readOnly}>
       <div className="drawer-cols-wrap">
       <div className="form-stack drawer-cols">
         <div className="drawer-col">
@@ -376,6 +402,7 @@ width={fit ? 'min(980px, 94vw)' : 640}
         </div>
       </div>
       </div>
+      </ConfigProvider>
     </Drawer>
   );
 }

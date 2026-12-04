@@ -6,6 +6,7 @@ import { myProfile, roleOf, touchProfile, watchDisabled, type Profile } from '@/
 import { AccountContext } from '../hooks/useAccount';
 import { useAppName } from '../hooks/useAppName';
 import { watchBranding } from '@/shared/firebase/branding';
+import { startSharedTools } from '@/shared/firebase/sharedTools';
 import { Sparkle } from './Brand';
 import { getItem, setItem } from '@/shared/storage/storage';
 
@@ -37,6 +38,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!uid || !account) return;
     let stop: (() => void) | null = null;
+    let stopTools: (() => void) | null = null;
     let gone = false;
     const unwatchOff = watchDisabled(uid, (o) => !gone && setOff(o));
     // A user who got in on this browser before: in at once (four seconds of “Signing you in…” on every page), while
@@ -64,6 +66,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
         void setItem(ROLE_KEY, `${uid}:${r}`);
         if (!p) return;
         void touchProfile(account).catch(() => undefined);
+        // The one tool list everyone uses; a Super Admin's changes to it go up.
+        stopTools = startSharedTools(r === 'superadmin');
         void startSync(uid, (s) => {
           if (gone) return;
           setSync(s);
@@ -74,6 +78,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     return () => {
       gone = true;
       stop?.();
+      stopTools?.();
       unwatchOff();
       setRole('controller');
       setProfile(null);
@@ -87,7 +92,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   if (!account.emailVerified) return <Verify account={account} onVerified={setAccount} />;
   if (member === undefined) return <Loading text="Signing you in…" />;
   if (!member) return <NoAccess email={account.email ?? ''} />;
-  if (off) return <SwitchedOff email={account.email ?? ''} />;
+  if (off) return <Inactive />;
   return <AccountContext.Provider value={{ account, admin: managesUsers(role), superAdmin: role === 'superadmin', role, profile, reloadProfile: () => void myProfile(account.uid).then(setProfile), sync }}>{children}</AccountContext.Provider>;
 }
 
@@ -103,15 +108,16 @@ function NoAccess({ email }: { email: string }) {
   );
 }
 
-/** An admin switched this user off: nothing of the extension, and the rules give them no data. */
-function SwitchedOff({ email }: { email: string }) {
-  return (
-    <Shell title="Your account is switched off" sub={`An admin switched off ${email}. Ask them to switch it on again.`}>
-      <Button size="large" block onClick={() => void signOutNow()}>
-        Sign out
-      </Button>
-    </Shell>
-  );
+/**
+ * An admin made this user inactive while they were signed in: signed out at once (every page of the extension), and
+ * the sign-in screen says why. The rules give them no data meanwhile.
+ */
+const INACTIVE_KEY = 'wa.inactive';
+function Inactive() {
+  useEffect(() => {
+    void setItem(INACTIVE_KEY, true, 'session').finally(() => void signOutNow());
+  }, []);
+  return <Loading text="This account is inactive — signing out…" />;
 }
 
 function Shell({ title, sub, children }: { title: string; sub: string; children: ReactNode }) {
@@ -142,6 +148,14 @@ function SignIn() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
+  // Signed out because an admin made the account inactive: say so.
+  useEffect(() => {
+    void getItem<boolean>(INACTIVE_KEY, 'session').then((was) => {
+      if (!was) return;
+      setError(authMessage({ code: 'web-agent/inactive' }));
+      void setItem(INACTIVE_KEY, false, 'session');
+    });
+  }, []);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();

@@ -490,6 +490,12 @@ export interface Settings {
   builtInStamp?: string;
   /** The built-in Indici agents were taken away from this account (once; sijjeeladmin keeps them). */
   indiciAgentsRemoved?: boolean;
+  /** The agents and skills the user didn't make were taken away (once; every account but sijjeeladmin's). */
+  defaultsRemoved?: boolean;
+  /** Custom tools this browser had that aren't in the shared list (only a Super Admin changes tools): kept, unused. */
+  retiredCustomTools?: CustomToolConfig[];
+  /** This browser's own edits to the built-in tools, from before the shared list replaced them: kept, unused. */
+  retiredToolOverrides?: Record<string, ToolOverride>;
   /**
    * Knowledge bases the user deleted (their ids, newest last). Only these are deleted from the cloud: a knowledge base
    * that is just missing in this browser (its data cleared, another account's data here) never deletes the cloud's.

@@ -7,7 +7,12 @@ export const AGENT_ICONS = ['Sparkles', 'Bot', 'Compass', 'BookOpen', 'Clipboard
 
 const t0 = 1_700_000_000_000;
 
-export const DEFAULT_SKILLS: SkillConfig[] = [
+/**
+ * How the agents fill forms and write summaries: loaded by an agent when it needs it (on demand), but not the user's —
+ * not in the Skills list, not to be edited or deleted (the user's decision, 2026-12-04: a user sees only the skills
+ * they made). The General Agent has them by id, as before, and so do the site agents made from it.
+ */
+export const INTERNAL_SKILLS: SkillConfig[] = [
   {
     id: 'skill-forms',
     name: 'Careful form filling',
@@ -39,22 +44,10 @@ export const DEFAULT_SKILLS: SkillConfig[] = [
     createdAt: t0,
     updatedAt: t0,
   },
-  {
-    id: 'skill-records',
-    name: 'Health records safety',
-    description: 'Use on practice-management or patient-record systems.',
-    activation: 'on-demand',
-    sites: [],
-    instructions: [
-      '- Confirm you are on the right patient (name and date of birth on screen) before changing anything.',
-      '- Never invent clinical values — doses, dates, diagnoses or results must come from the user or the page.',
-      '- Fill forms, then let the user approve Save. Report exactly what was entered.',
-      '- Keep patient details out of your reply unless the user asked for them.',
-    ].join('\n'),
-    createdAt: t0,
-    updatedAt: t0,
-  },
 ];
+
+/** The skills a new user gets: none — every skill in the list is one they made. */
+export const DEFAULT_SKILLS: SkillConfig[] = [];
 
 /** The general agent: the old Assistant (does tasks) and Reader (reads and summarizes) in one — the user's decision, 2026-12-04. */
 export const GENERAL_AGENT_ID = 'agent-assistant';

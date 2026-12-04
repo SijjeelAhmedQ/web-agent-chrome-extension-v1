@@ -1,6 +1,6 @@
 import { withoutDuplicates } from '@/shared/utils/knowledgeKeys';
 import { BUILT_IN_AGENTS, BUILT_IN_SITES, BUILT_IN_SKILLS, BUILT_IN_STAMP } from '../constants/builtIn';
-import { defaultConfig, DEFAULT_SETTINGS, GENERAL_AGENT_DESCRIPTION, GENERAL_AGENT_ID, GENERAL_AGENT_NAME, OLD_READER_ID } from '../constants/defaults';
+import { defaultConfig, DEFAULT_SETTINGS, GENERAL_AGENT_DESCRIPTION, GENERAL_AGENT_ID, GENERAL_AGENT_NAME, INTERNAL_SKILLS, OLD_READER_ID } from '../constants/defaults';
 import { DEFAULT_DECISION_MODEL, DEFAULT_PICKABLE_MODELS } from '../constants/providers';
 import { BUILT_IN_TOOL_IDS, BUILT_IN_TOOLS, LEGACY_TOOL_IDS } from '../constants/tools';
 import type { AppConfig, KnowledgeBase, SiteProfile } from '../types/config';
@@ -181,6 +181,43 @@ export function withoutIndiciAgents(config: AppConfig, username: string): AppCon
   };
   if (INDICI_AGENT_IDS.includes(next.settings.defaultAgentId)) next.settings.defaultAgentId = next.agents.find((a) => a.id === GENERAL_AGENT_ID)?.id ?? next.agents[0].id;
   return next;
+}
+
+/** Made by the user (their ids are made with uid('agent_') / uid('skill_')); the extension's own have a dash. */
+const isUsersAgent = (id: string) => !id.startsWith('agent-');
+const isUsersSkill = (id: string) => !id.startsWith('skill-');
+
+/**
+ * Every account but sijjeeladmin's keeps only the General Agent, the agents it made and the skills it made (the user's
+ * decision, 2026-12-04 — the Knowledge Gather Agent isn't in the list; it is always shown). Once per account (a flag in
+ * its settings). The extension's own form-filling and summary skills stay with the agents that had them, by id, as
+ * internal skills no one sees in the list. Sites, defaults and teams that named what went, no longer do.
+ */
+export function withOnlyOwnAgentsAndSkills(config: AppConfig, username: string): AppConfig {
+  if (config.settings.defaultsRemoved || username.trim().toLowerCase() === INDICI_AGENTS_KEEPER) return config;
+  const general = config.agents.find((a) => a.id === GENERAL_AGENT_ID) ?? defaultConfig().agents[0];
+  const agents = [general, ...config.agents.filter((a) => a.id !== GENERAL_AGENT_ID && isUsersAgent(a.id))];
+  const agentIds = new Set(agents.map((a) => a.id));
+  const skills = config.skills.filter((s) => isUsersSkill(s.id));
+  const goneSkills = new Set(config.skills.filter((s) => !isUsersSkill(s.id)).map((s) => s.id));
+  const internal = new Set(INTERNAL_SKILLS.map((s) => s.id));
+  const keepSkill = (id: string) => !goneSkills.has(id) || internal.has(id);
+  return {
+    ...config,
+    agents: agents.map((a) => ({
+      ...a,
+      skillIds: a.skillIds.filter(keepSkill),
+      ...(a.team ? { team: { ...a.team, memberIds: a.team.memberIds.filter((id) => agentIds.has(id)) } } : {}),
+    })),
+    skills,
+    sites: config.sites.map((s) => ({
+      ...s,
+      agentIds: s.agentIds.filter((id) => agentIds.has(id)),
+      skillIds: s.skillIds.filter((id) => !goneSkills.has(id)),
+      disabledSkillIds: (s.disabledSkillIds ?? []).filter((id) => !goneSkills.has(id)),
+    })),
+    settings: { ...config.settings, defaultsRemoved: true, defaultAgentId: agentIds.has(config.settings.defaultAgentId) ? config.settings.defaultAgentId : GENERAL_AGENT_ID },
+  };
 }
 
 /**

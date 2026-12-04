@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { defaultConfig } from '@/shared/constants/defaults';
+import { defaultConfig, INTERNAL_SKILLS } from '@/shared/constants/defaults';
 import type { ElementRisk } from '@/shared/types/page';
 import { matchesSite } from '@/shared/utils';
 import { classifyClick, classifySubmit, classifyTyping } from './execution/riskPolicy';
@@ -188,6 +188,8 @@ describe('toolset', () => {
   it('respects assignments, global switches and site-scoped skills', () => {
     const config = defaultConfig();
     config.settings.disabledToolIds = ['click'];
+    // A skill of the user's own, with the General Agent's id for it (new users start with none).
+    config.skills = structuredClone(INTERNAL_SKILLS);
     config.skills[0].sites = ['careflow.local'];
     const reader = { ...config.agents[0], id: 'reader', toolIds: READ_ONLY_TOOL_IDS };
     const names = buildToolset(reader, config, 'https://x.com').tools.map((t) => t.name);
@@ -201,6 +203,7 @@ describe('toolset', () => {
 describe('prompt and context', () => {
   it('includes agent instructions, skills and page context', () => {
     const config = defaultConfig();
+    config.skills = structuredClone(INTERNAL_SKILLS);
     const prompt = buildSystemPrompt({
       agent: { ...config.agents[0], instructions: 'Prefer tables.' },
       toolNames: ['read_page', 'click', 'type'],

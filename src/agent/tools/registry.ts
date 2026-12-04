@@ -1,5 +1,6 @@
 import { zodToJsonSchema } from 'zod-to-json-schema';
 import { CUSTOM_PREFIX } from '@/shared/constants/tools';
+import { INTERNAL_SKILLS } from '@/shared/constants/defaults';
 import type { AgentConfig, AppConfig, KnowledgeBase, SiteProfile, SkillConfig, ToolOverride } from '@/shared/types/config';
 import { matchesSite } from '@/shared/utils';
 import { knowledgeBaseFor } from '../crawler/merge';
@@ -62,8 +63,9 @@ function gatheredProfile(kb: KnowledgeBase): SiteProfile {
 
 /** The skills that apply on the given page: the agent's own, plus those of the site profiles here. */
 export function skillsFor(agent: AgentConfig, config: AppConfig, url: string): { always: SkillConfig[]; onDemand: SkillConfig[] } {
+  // The user's own skills, else the extension's internal ones (form filling, summaries) the agent has by id.
   const own = agent.skillIds
-    .map((id) => config.skills.find((s) => s.id === id))
+    .map((id) => config.skills.find((s) => s.id === id) ?? INTERNAL_SKILLS.find((s) => s.id === id))
     .filter((s): s is SkillConfig => !!s)
     .filter((s) => !s.sites.length || matchesSite(url, s.sites));
   const fromSites = sitesFor(config, url)

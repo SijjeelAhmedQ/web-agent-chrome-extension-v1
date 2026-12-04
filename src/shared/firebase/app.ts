@@ -97,6 +97,7 @@ export function authMessage(err: unknown): string {
     'auth/network-request-failed': 'No connection to the server. Check the internet and try again.',
     'web-agent/username-taken': 'That username is taken — choose another.',
     'web-agent/names': 'Enter the first and the last name.',
+    'web-agent/inactive': 'This account is inactive. Ask your admin to activate it.',
     'web-agent/bad-username': 'A username is 3–30 letters, numbers, dots, dashes or underscores.',
     'auth/operation-not-allowed': 'E-mail sign-in isn’t switched on for this project yet (Firebase → Authentication → Email/Password).',
   };

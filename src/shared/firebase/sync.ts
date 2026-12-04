@@ -4,7 +4,7 @@ import { clearHistory, loadHistory, upsertTask, watchHistory } from '@/shared/st
 import { COST_LEDGER_KEY, loadLedger, watchLedger, type CostLedger } from '@/shared/storage/costLedger';
 import { namesIn, redactTask, taskTexts } from './redact';
 import type { AppConfig, KnowledgeBase } from '@/shared/types/config';
-import { loadConfig, normalizeConfig, normalizeKnowledgeBase, saveConfig, stripKeys, watchConfig, withoutIndiciAgents } from '@/shared/storage/configStore';
+import { loadConfig, normalizeConfig, normalizeKnowledgeBase, saveConfig, stripKeys, watchConfig, withOnlyOwnAgentsAndSkills, withoutIndiciAgents } from '@/shared/storage/configStore';
 import { getItem, removeByPrefix, removeItem, setItem } from '@/shared/storage/storage';
 import { withoutDuplicates } from '@/shared/utils/knowledgeKeys';
 import { firebaseApp, firebaseAuth, freshToken } from './app';
@@ -37,7 +37,7 @@ export function fingerprint(text: string): string {
 }
 
 /** JSON with each object's keys in order: the same setup is the same text however it was built. */
-function stableJson(value: unknown): string {
+export function stableJson(value: unknown): string {
   return JSON.stringify(value, (_key, v: unknown) =>
     v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, (v as Record<string, unknown>)[k]])) : v,
   );
@@ -306,9 +306,10 @@ export async function startSync(uid: string, onStatus: (s: SyncStatus) => void =
       knowledgeBases: joined,
       ...(gone.length ? { settings: { ...next.settings, deletedKnowledgeBaseIds: [...(next.settings.deletedKnowledgeBaseIds ?? []), ...gone].slice(-200) } } : {}),
     };
-    // The Indici agents: only sijjeeladmin keeps them (once per account; not when the username can't be read).
+    // Only sijjeeladmin keeps the Indici agents and the agents and skills the extension came with; every other account
+    // keeps the General Agent and what it made (once per account; not when the username can't be read).
     const username = await accountUsername(fs, uid);
-    if (username) next = withoutIndiciAgents(next, username);
+    if (username) next = withOnlyOwnAgentsAndSkills(withoutIndiciAgents(next, username), username);
     if (JSON.stringify(next) !== JSON.stringify(local)) await apply(next);
     await pushConfig(next);
     await labelUser(fs, uid).catch(() => undefined);

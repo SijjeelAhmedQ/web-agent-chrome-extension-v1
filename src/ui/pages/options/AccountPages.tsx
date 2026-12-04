@@ -199,7 +199,7 @@ export function AdminPage() {
   const toggle = (u: Profile) =>
     void setDisabled(u.uid, !u.disabled)
       .then(() => {
-        message.success(u.disabled ? `${u.email} can use ${app} again` : `${u.email} is switched off`);
+        message.success(u.disabled ? `${u.email} is active again — they can sign in` : `${u.email} is inactive — they can’t sign in`);
         setUsers((list) => (list ?? []).map((x) => (x.uid === u.uid ? { ...x, disabled: !u.disabled } : x)));
       })
       .catch(() => message.error('Couldn’t change it.'));
@@ -208,7 +208,7 @@ export function AdminPage() {
     <>
       <PageHeader
         title="Users"
-        description={`Everyone who signed in to ${app}. Switch someone off and they can’t use it or read their data until you switch them on again.`}
+        description={`The people who use ${app}. Make someone inactive and they can’t sign in or read their data until you activate them again — nothing of theirs is deleted.`}
         actions={
           <span className="admin-actions">
             <Button icon={<RefreshCw size={15} className={refreshing ? 'spin' : undefined} />} disabled={refreshing} onClick={() => load(true)}>
@@ -268,7 +268,7 @@ export function AdminPage() {
             {form.role === 'superadmin'
               ? 'A Super Admin manages everyone, the shared tools and the extension’s name.'
               : form.role === 'admin'
-                ? 'An Admin adds Admins and Controllers, changes their role and name, and switches them off or on.'
+                ? 'An Admin adds Admins and Controllers, changes their role and name, and makes them inactive or active again.'
                 : `A Controller only uses ${app} — they can’t add or change anyone.`}
           </p>
         </div>
@@ -350,7 +350,7 @@ export function AdminPage() {
               dataIndex: 'disabled',
               render: (off: boolean | undefined, u) =>
                 off ? (
-                  <Tag color="error">Switched off</Tag>
+                  <Tag color="error">Inactive</Tag>
                 ) : invited(u) ? (
                   <Tooltip title="Added, but hasn’t signed in yet — the invite e-mail is waiting for them.">
                     <Tag color="warning">Invited</Tag>
@@ -404,14 +404,14 @@ export function AdminPage() {
                   </Tooltip>
                   {mayManage(u) && (
                     <Popconfirm
-                      title={u.disabled ? `Switch ${u.email} on again?` : `Switch ${u.email} off?`}
-                      description={u.disabled ? undefined : `They can’t use ${app} or read their data until you switch them on.`}
-                      okText={u.disabled ? 'Switch on' : 'Switch off'}
+                      title={u.disabled ? `Activate ${u.email}?` : `Make ${u.email} inactive?`}
+                      description={u.disabled ? 'They can sign in and use it again.' : `They can’t sign in to ${app} until you activate them. Their account and data are kept.`}
+                      okText={u.disabled ? 'Activate' : 'Make inactive'}
                       okButtonProps={{ danger: !u.disabled }}
                       onConfirm={() => toggle(u)}
                     >
                       <Button size="small" danger={!u.disabled}>
-                        {u.disabled ? 'Switch on' : 'Switch off'}
+                        {u.disabled ? 'Activate' : 'Deactivate'}
                       </Button>
                     </Popconfirm>
                   )}
