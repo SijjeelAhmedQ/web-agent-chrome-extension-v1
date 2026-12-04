@@ -19,10 +19,10 @@ export function TodayCost() {
   if (!ledger) return null;
   const today = ledger.days[daysAgo(0)];
   return (
-    <button type="button" className="today-cost" onClick={() => void openConfiguration('/cost')} aria-label="Spent today — open the Cost page">
+    <button type="button" className="today-cost" onClick={() => void openConfiguration('/cost')} aria-label="Spent today — open the Cost page" title="Spent today — open the Cost page">
       <Wallet size={12} aria-hidden />
-      Today: <strong>{money(today?.cost ?? 0)}</strong>
-      {today ? ` · ${today.taskIds.length} ${today.taskIds.length === 1 ? 'task' : 'tasks'}` : ''}
+      <strong>{money(today?.cost ?? 0)}</strong>
+      <span className="today-cost-label">today{today ? ` · ${today.taskIds.length} ${today.taskIds.length === 1 ? 'task' : 'tasks'}` : ''}</span>
     </button>
   );
 }

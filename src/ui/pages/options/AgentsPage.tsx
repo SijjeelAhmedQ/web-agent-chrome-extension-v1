@@ -1,7 +1,9 @@
 import { App, Button, Dropdown } from 'antd';
 import { ChevronDown, Copy, MoreHorizontal, Plus, Star, Stethoscope, Trash2, Users } from 'lucide-react';
 import { useState } from 'react';
-import { DEFAULT_AGENTS } from '@/shared/constants/defaults';
+import { useNavigate } from 'react-router-dom';
+import { crawlerSettings, DEFAULT_AGENTS } from '@/shared/constants/defaults';
+import { KNOWLEDGE_AGENT } from '../sidepanel/knowledgeAgent';
 import { careflowTeam } from '@/shared/constants/templates';
 import type { AgentConfig } from '@/shared/types/config';
 import { uid } from '@/shared/utils';
@@ -42,6 +44,14 @@ export function AgentsPage() {
     dispatch(configActions.upsertSkill({ skill }));
     for (const a of [...members, coordinator]) dispatch(configActions.upsertAgent(a));
     message.success(`Added the CareFlow team: ${members.length} specialists and a coordinator${kaggle ? `, using ${kaggle.name}` : ''}`);
+  };
+
+  const navigate = useNavigate();
+  const crawler = crawlerSettings(settings);
+  const openCrawler = () => {
+    navigate('/sites');
+    // The crawler settings are at the bottom of the Sites page.
+    setTimeout(() => document.getElementById('crawler-settings')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 150);
   };
 
   const modelLabel = (a: AgentConfig) => {
@@ -172,6 +182,37 @@ export function AgentsPage() {
             </div>
           );
         })}
+        {/* The Knowledge Gather Agent: built in, not a chat agent — its settings are the crawler settings on the Sites page. */}
+        <div
+          key={KNOWLEDGE_AGENT.id}
+          className="agent-card"
+          style={{ ['--agent' as string]: KNOWLEDGE_AGENT.avatar.color }}
+          role="button"
+          tabIndex={0}
+          onClick={openCrawler}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              openCrawler();
+            }
+          }}
+          aria-label={`${KNOWLEDGE_AGENT.name} settings`}
+        >
+          <div className="agent-card-top">
+            <AgentAvatar avatar={KNOWLEDGE_AGENT.avatar} size={40} />
+            <div className="agent-card-name">
+              <span>{KNOWLEDGE_AGENT.name}</span>
+            </div>
+          </div>
+          <p className="agent-card-desc">{KNOWLEDGE_AGENT.description}. Start it from the side panel: “Learn this site”.</p>
+          <div className="agent-card-meta">
+            <span className="pill success">Built in</span>
+            <span className="pill">{crawler.model || modelLabel({ ...KNOWLEDGE_AGENT, providerId: crawler.providerId })}</span>
+            <span className="pill">{crawler.pageLimit} pages</span>
+            <span className="pill">${crawler.spendLimit} limit</span>
+          </div>
+          <div className="agent-card-foot">Asks before deleting, saving, sending or paying</div>
+        </div>
         <button key="add" type="button" className="agent-card add" onClick={create}>
           <span className="add-icon">
             <Plus size={18} />

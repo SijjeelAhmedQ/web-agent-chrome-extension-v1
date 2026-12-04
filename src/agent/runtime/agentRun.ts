@@ -1352,10 +1352,14 @@ export class AgentRun {
     // The same click on the same thing over and over — each time something flickers, so it never counts as
     // “did nothing”, yet it never gets anywhere (a timeline entry clicked 50 times instead of the list's Edit).
     // (Paging — “Next”, “Load more” — repeats by design.)
-    const pager = /^\s*(next|previous|prev|more|load more|show more|[›»>‹«<])\s*$/i.test(String((args as { name?: unknown; text?: unknown }).name ?? (args as { text?: unknown }).text ?? ''));
+    const named = String((args as { name?: unknown; text?: unknown }).name ?? (args as { text?: unknown }).text ?? '');
+    const pager = /^\s*(next|previous|prev|more|load more|show more|[›»>‹«<])\s*$/i.test(named);
+    // A quantity's “+” / “Increase quantity” repeats by design too: 10 drum sticks is 9 clicks on the same “+”.
+    // (A “+” that does nothing is still stopped by the “did nothing twice” check above.)
+    const stepper = isStepper(named) || (tool.name === 'click' && isStepper(ctx.elements.get(Number((args as { id?: unknown }).id))?.name ?? ''));
     // Reading the same thing again gives the same answer too (read_page and wait excepted: the page moves on).
     // (read_records reading on from the record showing has the same arguments each time; it knows itself what it read.)
-    const sameKey = !pager && !['read_page', 'wait', 'read_records'].includes(tool.name) ? `${tool.name} ${JSON.stringify(args)}` : '';
+    const sameKey = !pager && !stepper &&!['read_page', 'wait', 'read_records'].includes(tool.name) ? `${tool.name} ${JSON.stringify(args)}` : '';
     if (sameKey && (this.sameActions.get(sameKey) ?? 0) >= 3) {
       finish({ status: 'skipped', note: 'Done 3 times already — not again' });
       return `Not done: you already did exactly this 3 times in this task (“${step.label}”) and it hasn't got you there. Don't do it again. Read the page and use another control — for a row in a list, its icons in the Actions column (e.g. "Edit") — or tell the user what you can't find.${await this.popupsInTheWay(ctx)}`;
@@ -2060,4 +2064,9 @@ function friendlyPageNote(err: PageError): string {
     default:
       return "Couldn't interact with that part of the page";
   }
+}
+
+/** A quantity control (“+”, “−”, “Increase quantity of Drum Stick”): clicked again and again on purpose. */
+export function isStepper(name: string): boolean {
+  return /^\s*([+\-−–]|plus|minus)\s*$/i.test(name) || /\b(increase|decrease|increment|decrement)\b|\b(add|remove) one\b/i.test(name);
 }

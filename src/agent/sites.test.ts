@@ -74,6 +74,7 @@ describe('site-based setup', () => {
     expect(elsewhere.alwaysSkills.map((s) => s.id)).toContain('agent_skill');
     expect(elsewhere.tools.map((t) => t.name)).toContain('agent_tool');
     // Deleting the agent takes it off the site.
+    config.agents.push({ ...agent, id: 'other' }); // the last agent is never deleted
     const state = configSlice.reducer({ config, hydrated: true, revision: 0 }, configActions.deleteAgent(agent.id));
     expect(state.config.sites[0].agentIds).toEqual([]);
   });

@@ -84,7 +84,7 @@ export function CrawlerSettingsSection() {
     </SettingRow>
   );
   return (
-    <Section title="Crawler settings" description="How the Knowledge Gather Agent explores. Forms are filled with these test values and never submitted; anything that deletes, saves, sends, pays or signs out waits for your OK — except on the test sites you let it learn everything on.">
+    <Section id="crawler-settings" title="Crawler settings" description="How the Knowledge Gather Agent explores. Forms are filled with these test values and never submitted; anything that deletes, saves, sends, pays or signs out waits for your OK — except on the test sites you let it learn everything on.">
       {text('email', 'E-mail for e-mail fields')}
       {text('name', 'Name fields')}
       {text('phone', 'Phone fields')}

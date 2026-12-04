@@ -4,7 +4,7 @@ import { clearHistory, loadHistory, upsertTask, watchHistory } from '@/shared/st
 import { COST_LEDGER_KEY, loadLedger, watchLedger, type CostLedger } from '@/shared/storage/costLedger';
 import { namesIn, redactTask, taskTexts } from './redact';
 import type { AppConfig, KnowledgeBase } from '@/shared/types/config';
-import { loadConfig, normalizeConfig, normalizeKnowledgeBase, saveConfig, stripKeys, watchConfig } from '@/shared/storage/configStore';
+import { loadConfig, normalizeConfig, normalizeKnowledgeBase, saveConfig, stripKeys, watchConfig, withoutIndiciAgents } from '@/shared/storage/configStore';
 import { getItem, removeByPrefix, removeItem, setItem } from '@/shared/storage/storage';
 import { withoutDuplicates } from '@/shared/utils/knowledgeKeys';
 import { firebaseApp, firebaseAuth, freshToken } from './app';
@@ -118,6 +118,12 @@ async function labelUser(fs: Firestore, uid: string): Promise<void> {
     { email, ...(p.username ? { username: p.username } : {}), ...(name ? { name } : {}), who: [name || p.username, email].filter(Boolean).join(' · '), lastSync: Date.now() },
     { merge: true },
   );
+}
+
+/** The account's username, from its profile — '' when it can't be read. */
+async function accountUsername(fs: Firestore, uid: string): Promise<string> {
+  const profile = await getDoc(doc(fs, 'profiles', uid)).catch(() => null);
+  return String((profile?.data() as { username?: string } | undefined)?.username ?? '');
 }
 
 /** Whose account the data in this browser is (set once its first sync is done). */
@@ -289,6 +295,9 @@ export async function startSync(uid: string, onStatus: (s: SyncStatus) => void =
       knowledgeBases: joined,
       ...(gone.length ? { settings: { ...next.settings, deletedKnowledgeBaseIds: [...(next.settings.deletedKnowledgeBaseIds ?? []), ...gone].slice(-200) } } : {}),
     };
+    // The Indici agents: only sijjeeladmin keeps them (once per account; not when the username can't be read).
+    const username = await accountUsername(fs, uid);
+    if (username) next = withoutIndiciAgents(next, username);
     if (JSON.stringify(next) !== JSON.stringify(local)) await apply(next);
     await pushConfig(next);
     await labelUser(fs, uid).catch(() => undefined);

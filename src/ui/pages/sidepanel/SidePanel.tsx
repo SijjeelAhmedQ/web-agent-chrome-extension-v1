@@ -1,4 +1,5 @@
-import { GraduationCap, History, ListOrdered, Settings2, SquarePen, X } from 'lucide-react';
+import { Dropdown } from 'antd';
+import { Ellipsis, GraduationCap, History, ListOrdered, Settings2, SquarePen, Wallet, X } from 'lucide-react';
 import { parseVoiceCommand } from '@/shared/voice/commands';
 import { matchNavigation, navTargets } from '@/shared/voice/navigate';
 import { approvalQuestion, say } from '@/shared/voice/say';
@@ -62,17 +63,28 @@ export function SidePanel() {
   const siteAgents = siteHere?.agentIds.filter((id) => agents.some((a) => a.id === id)) ?? [];
   // …and only the site's agents are offered there (elsewhere, every agent).
   const offered = siteAgents.length ? siteAgents.map((id) => agents.find((a) => a.id === id)!) : agents;
+  // Leaving that site (or opening the panel on another one): a site's own agent doesn't come along — the
+  // general agent takes over, so an Octans agent never runs on a shop's site. (Picked by hand there, it stays.)
+  const siteOwned = new Set(config.sites.flatMap((s) => s.agentIds));
+  const general =
+    agents.find((a) => a.id === settings.defaultAgentId && !siteOwned.has(a.id)) ?? agents.find((a) => !siteOwned.has(a.id));
+  const agentForHere = siteAgents.includes(agent.id) ? agent.id : siteAgents[0] ?? (siteOwned.has(agent.id) && general ? general.id : agent.id);
+  const lastSite = useRef<string | null>(null);
   useEffect(() => {
-    if (!siteAgents.length || running || siteAgents.includes(agent.id)) return;
-    dispatch(chatActions.setActiveAgent(siteAgents[0]));
-  }, [siteHere?.id, siteAgents.join(','), agent.id, running]);
+    if (running) return;
+    const arrived = lastSite.current !== site;
+    lastSite.current = site;
+    if (agentForHere === agent.id) return;
+    if (siteAgents.length || arrived) dispatch(chatActions.setActiveAgent(agentForHere));
+  }, [site, siteHere?.id, siteAgents.join(','), agent.id, running]);
 
   // Keep the newest activity in view while the agent works.
   const last = turns[turns.length - 1];
   const lastSignature = `${turns.length}:${last?.task?.steps.length ?? 0}:${last?.task?.status}:${last?.approval?.id ?? ''}:${last?.thinking}`;
   useEffect(() => {
     const el = scroller.current;
-    if (!el) return;
+    // The welcome screen starts at its top (it was scrolled down, cutting off its logo).
+    if (!el || !turns.length) return;
     const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 160;
     if (nearBottom || running) el.scrollTo({ top: el.scrollHeight, behavior: settings.reduceMotion ? 'auto' : 'smooth' });
   }, [lastSignature, running, settings.reduceMotion]);
@@ -224,6 +236,8 @@ export function SidePanel() {
   const newChat = () => {
     if (running) return;
     dispatch(chatActions.clear());
+    // A new chat starts with the agent for the site you're on, not the one left over from another site.
+    if (agentForHere !== agent.id) dispatch(chatActions.setActiveAgent(agentForHere));
     composer.current?.focus();
   };
 
@@ -244,22 +258,48 @@ export function SidePanel() {
           }}
         />
         <span className="spacer" />
+        {crawler.active && (
+          <IconButton label="Learning this site…" onClick={() => setView('learn')} aria-pressed={view === 'learn'} className="is-live">
+            <GraduationCap size={17} />
+          </IconButton>
+        )}
         <IconButton label="New chat" onClick={newChat} disabled={running || !turns.length}>
-          <SquarePen size={16} />
-        </IconButton>
-        <IconButton label={crawler.active ? 'Learning this site…' : 'Learn this site'} onClick={() => setView((v) => (v === 'learn' ? 'chat' : 'learn'))} aria-pressed={view === 'learn'} className={crawler.active ? 'is-live' : undefined}>
-          <GraduationCap size={16} />
+          <SquarePen size={17} />
         </IconButton>
         <IconButton label="Activity" onClick={() => setView((v) => (v === 'history' ? 'chat' : 'history'))} aria-pressed={view === 'history'}>
-          <History size={16} />
+          <History size={17} />
         </IconButton>
+        <Dropdown
+          trigger={['click']}
+          placement="bottomRight"
+          overlayClassName="head-menu"
+          menu={{
+            items: [
+              {
+                key: 'learn',
+                icon: <GraduationCap size={15} />,
+                label: crawler.active ? 'Learning this site…' : view === 'learn' ? 'Back to chat' : 'Learn this site',
+                onClick: () => setView((v) => (v === 'learn' ? 'chat' : 'learn')),
+              },
+              { key: 'cost', icon: <Wallet size={15} />, label: 'Cost & usage', onClick: () => void openConfiguration('/cost') },
+              { type: 'divider' },
+              { key: 'settings', icon: <Settings2 size={15} />, label: 'Settings', onClick: () => void openConfiguration('/agents') },
+            ],
+          }}
+        >
+          <IconButton label="More" tooltip={false} title="More">
+            <Ellipsis size={17} />
+          </IconButton>
+        </Dropdown>
+        <span className="head-sep" aria-hidden />
         <AccountChip />
-        <IconButton label="Settings" onClick={() => void openConfiguration('/agents')}>
-          <Settings2 size={16} />
-        </IconButton>
       </header>
-      {providers.length > 0 && <RuntimeBar agent={agent} config={config} url={tab.url} running={running} />}
-      {providers.length > 0 && <TodayCost />}
+      {providers.length > 0 && (
+        <div className="status-row">
+          <RuntimeBar agent={agent} config={config} url={tab.url} running={running} />
+          <TodayCost />
+        </div>
+      )}
       {patient && (
         <div className="patient-here" role="status">
           Patient: <strong>{patient.name}</strong>

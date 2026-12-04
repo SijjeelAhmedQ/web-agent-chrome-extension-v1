@@ -1707,3 +1707,144 @@ body {
 .workflow-result.is-failed .crawl-entry-head svg {
   color: var(--danger);
 }
+
+/* ---------- Header polish: one even row, the account last ---------- */
+
+.panel-head {
+  gap: 4px;
+  padding: 0 12px 0 8px;
+}
+
+.panel-head .icon-btn {
+  width: 32px;
+  height: 32px;
+}
+
+.head-sep {
+  width: 1px;
+  height: 18px;
+  margin: 0 6px 0 4px;
+  background: var(--border);
+  flex: none;
+}
+
+.head-menu .ant-dropdown-menu {
+  min-width: 190px;
+  padding: 6px !important;
+}
+
+.head-menu .ant-dropdown-menu-item {
+  padding: 7px 10px !important;
+  border-radius: 10px !important;
+}
+
+/* Agent menu: fits the panel; long text ends in “…”, never a sideways scrollbar. */
+.agent-menu .ant-dropdown-menu {
+  width: min(320px, calc(100vw - 16px));
+  min-width: 0;
+  max-width: calc(100vw - 16px);
+  max-height: min(420px, calc(100vh - 80px));
+  overflow-x: hidden !important;
+  overflow-y: auto;
+}
+
+.agent-menu .ant-dropdown-menu-title-content {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.agent-menu .ant-dropdown-menu-item-group-title {
+  padding: 6px 10px 4px !important;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.agent-option-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- Model and today's cost share one row ---------- */
+
+.status-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px 6px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  flex: none;
+  min-width: 0;
+}
+
+.status-row .runtime-bar {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.status-row .rt-chip {
+  min-width: 0;
+}
+
+.status-row .today-cost {
+  width: auto;
+  flex: none;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.today-cost-label {
+  color: var(--text-muted);
+}
+
+@container panel (max-width: 360px) {
+  .today-cost-label {
+    display: none;
+  }
+}
+
+/* A header menu that is open keeps its button lit. */
+.panel-head .icon-btn.ant-dropdown-open {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* Fewer header buttons now: the agent's name takes whatever room is left, and only then ends in “…”. */
+.panel-head .agent-switch {
+  max-width: none;
+}
+
+@container panel (max-width: 340px) {
+  .panel-head .agent-switch {
+    max-width: none;
+  }
+  .panel-head .icon-btn {
+    width: 30px;
+  }
+  .head-sep {
+    margin: 0 4px 0 2px;
+  }
+}
+
+@container panel (max-width: 340px) {
+  .panel-head {
+    gap: 0;
+    padding: 0 8px 0 6px;
+  }
+  .panel-head .agent-switch {
+    gap: 6px;
+    padding: 0 6px 0 4px;
+  }
+}

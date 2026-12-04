@@ -1,6 +1,6 @@
 import { withoutDuplicates } from '@/shared/utils/knowledgeKeys';
 import { BUILT_IN_AGENTS, BUILT_IN_SITES, BUILT_IN_SKILLS, BUILT_IN_STAMP } from '../constants/builtIn';
-import { defaultConfig, DEFAULT_SETTINGS } from '../constants/defaults';
+import { defaultConfig, DEFAULT_SETTINGS, GENERAL_AGENT_DESCRIPTION, GENERAL_AGENT_ID, GENERAL_AGENT_NAME, OLD_READER_ID } from '../constants/defaults';
 import { DEFAULT_DECISION_MODEL, DEFAULT_PICKABLE_MODELS } from '../constants/providers';
 import { BUILT_IN_TOOL_IDS, BUILT_IN_TOOLS, LEGACY_TOOL_IDS } from '../constants/tools';
 import type { AppConfig, KnowledgeBase, SiteProfile } from '../types/config';
@@ -118,6 +118,7 @@ export function normalizeConfig(raw: Partial<AppConfig> | undefined, builtIns = 
   }
   config.settings.knownToolIds = BUILT_IN_TOOL_IDS;
   moveOldDecisionModels(config);
+  intoGeneralAgent(config);
   if (!config.agents.some((a) => a.id === config.settings.defaultAgentId)) {
     config.settings.defaultAgentId = config.agents[0].id;
   }
@@ -128,7 +129,62 @@ export function normalizeConfig(raw: Partial<AppConfig> | undefined, builtIns = 
 }
 
 /**
- * All knowledge lives in knowledge bases: a site's own entries (written by hand, or built in) and its never-click list
+ * The Assistant and the Reader are one agent now, the General Agent (the user's decision, 2026-12-04): the Assistant
+ * (its id, its model, its instructions) becomes it, with the Reader's shortcuts; the Reader goes. A site or the
+ * default that named the Reader names the General Agent. A name the user gave the Assistant themselves stays.
+ */
+export function intoGeneralAgent(config: AppConfig): void {
+  if (!config.agents.some((a) => a.id === OLD_READER_ID || (a.id === GENERAL_AGENT_ID && a.name === 'Assistant'))) return;
+  // Copies: the objects came from what was read (the cloud's copy, a file) and stay as they were.
+  config.agents = config.agents.map((a) => ({ ...a }));
+  const reader = config.agents.find((a) => a.id === OLD_READER_ID);
+  let general = config.agents.find((a) => a.id === GENERAL_AGENT_ID);
+  if (!general && reader) {
+    // Only the Reader is left: it becomes the General Agent, with every tool.
+    general = { ...reader, id: GENERAL_AGENT_ID, toolIds: [...BUILT_IN_TOOL_IDS], instructions: reader.instructions.startsWith('You only read and navigate.') ? '' : reader.instructions };
+    config.agents = config.agents.map((a) => (a.id === OLD_READER_ID ? general! : a));
+  }
+  if (!general) return;
+  if (general.name === 'Assistant') {
+    general.name = GENERAL_AGENT_NAME;
+    if (general.description.startsWith('Does tasks on any website') || general.description.startsWith('Reads, researches')) general.description = GENERAL_AGENT_DESCRIPTION;
+    general.avatar = { icon: 'Sparkles', color: '#10b981' };
+  }
+  if (reader && reader.id !== general.id) {
+    general.skillIds = [...new Set([...general.skillIds, ...reader.skillIds])];
+    general.toolIds = [...new Set([...general.toolIds, ...reader.toolIds])];
+    config.agents = config.agents.filter((a) => a.id !== OLD_READER_ID);
+  }
+  config.sites = config.sites.map((s) =>
+    s.agentIds.includes(OLD_READER_ID) ? { ...s, agentIds: [...new Set(s.agentIds.map((id) => (id === OLD_READER_ID ? GENERAL_AGENT_ID : id)))] } : s,
+  );
+  if (config.settings.defaultAgentId === OLD_READER_ID) config.settings.defaultAgentId = GENERAL_AGENT_ID;
+}
+
+/** The built-in Indici agents (the Indici training site's and its Smart Inbox's). */
+export const INDICI_AGENT_IDS = ['agent-indici', 'agent-smart-inbox'];
+/** The one account that keeps the Indici agents (the user's decision, 2026-12-04). */
+export const INDICI_AGENTS_KEEPER = 'sijjeeladmin';
+
+/**
+ * The Indici agents taken away from every account but sijjeeladmin's — once per account (a flag in its settings): the
+ * Indici sites and their knowledge stay; on them the General Agent works. Whether it changed anything.
+ */
+export function withoutIndiciAgents(config: AppConfig, username: string): AppConfig {
+  if (config.settings.indiciAgentsRemoved || username.trim().toLowerCase() === INDICI_AGENTS_KEEPER) return config;
+  const agents = config.agents.filter((a) => !INDICI_AGENT_IDS.includes(a.id));
+  const next: AppConfig = {
+    ...config,
+    agents: agents.length ? agents : defaultConfig().agents,
+    sites: config.sites.map((s) => (s.agentIds.some((id) => INDICI_AGENT_IDS.includes(id)) ? { ...s, agentIds: s.agentIds.filter((id) => !INDICI_AGENT_IDS.includes(id)) } : s)),
+    settings: { ...config.settings, indiciAgentsRemoved: true },
+  };
+  if (INDICI_AGENT_IDS.includes(next.settings.defaultAgentId)) next.settings.defaultAgentId = next.agents.find((a) => a.id === GENERAL_AGENT_ID)?.id ?? next.agents[0].id;
+  return next;
+}
+
+/**
+ * All knowledge lives in knowledge bases:a site's own entries (written by hand, or built in) and its never-click list
  * move into the knowledge base of its address — made for it when there is none — marked as written by hand, so a crawl
  * never overwrites them. Once: the site keeps none after. (The agent read a site's knowledge base in place of the
  * site's own anyway.)

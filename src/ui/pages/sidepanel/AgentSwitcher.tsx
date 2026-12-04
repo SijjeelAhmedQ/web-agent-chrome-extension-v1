@@ -20,6 +20,8 @@ export function AgentSwitcher({ agents, title = 'Agents', active, disabled, onCh
       disabled={disabled}
       placement="bottomLeft"
       overlayClassName="agent-menu"
+      // Never wider than the panel: a long description ends in “…” instead of scrolling the menu sideways.
+      overlayStyle={{ maxWidth: 'calc(100vw - 16px)' }}
       menu={{
         selectable: true,
         selectedKeys: [active.id],
@@ -32,8 +34,8 @@ export function AgentSwitcher({ agents, title = 'Agents', active, disabled, onCh
               <div className="agent-option">
                 <AgentAvatar avatar={a.avatar} size={28} />
                 <div className="agent-option-text">
-                  <div className="agent-option-name">{a.name}</div>
-                  {a.description && <div className="agent-option-desc">{a.description}</div>}
+                  <div className="agent-option-name" title={a.name}>{a.name}</div>
+                  {a.description && <div className="agent-option-desc" title={a.description}>{a.description}</div>}
                 </div>
                 {a.id === active.id && <Check size={15} className="agent-option-check" aria-label="Selected" />}
               </div>

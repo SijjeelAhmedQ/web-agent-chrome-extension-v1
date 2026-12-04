@@ -14,9 +14,9 @@ export function PageHeader({ title, description, actions }: { title: string; des
   );
 }
 
-export function Section({ title, description, children, actions }: { title?: string; description?: ReactNode; children: ReactNode; actions?: ReactNode }) {
+export function Section({ id, title, description, children, actions }: { id?: string; title?: string; description?: ReactNode; children: ReactNode; actions?: ReactNode }) {
   return (
-    <section className="section">
+    <section className="section" id={id}>
       {(title || actions) && (
         <div className="section-head">
           <div>

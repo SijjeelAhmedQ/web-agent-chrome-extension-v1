@@ -1,5 +1,5 @@
 import type { AgentConfig, AppConfig, CrawlerSettings, Settings, SkillConfig } from '../types/config';
-import { BUILT_IN_TOOL_IDS, READ_ONLY_TOOL_IDS } from './tools';
+import { BUILT_IN_TOOL_IDS } from './tools';
 import { DEFAULT_ASK_WORDS, DEFAULT_SAME_SCREEN_WORDS } from './crawlerWords';
 
 export const AGENT_COLORS = ['#10b981', '#0ea5e9', '#8b5cf6', '#f59e0b', '#ec4899', '#14b8a6', '#6366f1', '#ef4444'];
@@ -56,11 +56,18 @@ export const DEFAULT_SKILLS: SkillConfig[] = [
   },
 ];
 
+/** The general agent: the old Assistant (does tasks) and Reader (reads and summarizes) in one — the user's decision, 2026-12-04. */
+export const GENERAL_AGENT_ID = 'agent-assistant';
+export const GENERAL_AGENT_NAME = 'General Agent';
+export const GENERAL_AGENT_DESCRIPTION = 'Does tasks on any website — searching, filling forms, clicking through pages — and reads, researches and summarizes.';
+/** The Reader agent that was merged into the general agent. */
+export const OLD_READER_ID = 'agent-reader';
+
 export const DEFAULT_AGENTS: AgentConfig[] = [
   {
-    id: 'agent-assistant',
-    name: 'Assistant',
-    description: 'Does tasks on any website — searching, filling forms, clicking through pages.',
+    id: GENERAL_AGENT_ID,
+    name: GENERAL_AGENT_NAME,
+    description: GENERAL_AGENT_DESCRIPTION,
     avatar: { icon: 'Sparkles', color: '#10b981' },
     instructions: '',
     providerId: null,
@@ -73,29 +80,13 @@ export const DEFAULT_AGENTS: AgentConfig[] = [
     createdAt: t0,
     updatedAt: t0,
   },
-  {
-    id: 'agent-reader',
-    name: 'Reader',
-    description: 'Reads, researches and summarizes. Never clicks or types on a page.',
-    avatar: { icon: 'BookOpen', color: '#0ea5e9' },
-    instructions: 'You only read and navigate. If a task needs clicking or typing, say so and suggest switching to the Assistant.',
-    providerId: null,
-    model: '',
-    temperature: 0.2,
-    maxSteps: 15,
-    confirmation: 'smart',
-    toolIds: [...READ_ONLY_TOOL_IDS],
-    skillIds: ['skill-summaries'],
-    createdAt: t0,
-    updatedAt: t0,
-  },
 ];
 
 export const DEFAULT_SETTINGS: Settings = {
   theme: 'system',
   textSize: 'default',
   reduceMotion: false,
-  defaultAgentId: 'agent-assistant',
+  defaultAgentId: GENERAL_AGENT_ID,
   defaultProviderId: null,
   showSuggestions: true,
   highlightActions: true,

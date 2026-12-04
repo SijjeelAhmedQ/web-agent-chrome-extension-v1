@@ -8,9 +8,10 @@ import { dropdownHint } from './tools/browserTools';
 import { extractTextToolCalls, parseArguments, stripThinking } from './llm/parse';
 import { buildSystemPrompt } from './planner/systemPrompt';
 import { APPROVED_DONE, budgetFor, compactMessages, estimateTokens, shrinkSnapshot } from './runtime/context';
-import { DECISION_HEAD, decisionTranscript, formKey, namedIn, quotesIn, reasoningFor, talksAboutPage } from './runtime/agentRun';
+import { DECISION_HEAD, decisionTranscript, formKey, isStepper, namedIn, quotesIn, reasoningFor, talksAboutPage } from './runtime/agentRun';
 import { formatElement, formatSnapshot } from './tools/format';
 import { buildToolset, toolSpecs } from './tools/registry';
+import { READ_ONLY_TOOL_IDS } from '@/shared/constants/tools';
 import type { ChatMessage } from './llm/types';
 
 const risk = (over: Partial<ElementRisk>): ElementRisk => ({
@@ -188,7 +189,7 @@ describe('toolset', () => {
     const config = defaultConfig();
     config.settings.disabledToolIds = ['click'];
     config.skills[0].sites = ['careflow.local'];
-    const reader = config.agents[1];
+    const reader = { ...config.agents[0], id: 'reader', toolIds: READ_ONLY_TOOL_IDS };
     const names = buildToolset(reader, config, 'https://x.com').tools.map((t) => t.name);
     expect(names).not.toContain('type');
     expect(buildToolset(config.agents[0], config, 'https://x.com').tools.map((t) => t.name)).not.toContain('click');
@@ -414,5 +415,14 @@ describe('the wrong-row guard and words for the same action', () => {
     const inactive = { name: 'Inactive', role: 'image', context: 'row 14 “HBA1C · [web agent test] HbA1c recall · 6 Day(s)”' };
     expect(wrongRowClick('delete Arya’s recall HBA1C', inactive)).toBeNull();
     expect(wrongRowClick('open the HBA1C recall', inactive)).not.toBeNull();
+  });
+});
+
+describe('isStepper', () => {
+  it('knows a quantity control, which is clicked again and again on purpose', () => {
+    for (const n of ['+', '−', '-', 'Increase quantity of Drum Stick', 'Decrease quantity', 'Add one']) expect(isStepper(n)).toBe(true);
+  });
+  it('is not any other button', () => {
+    for (const n of ['Add', 'Add (Drum Stick)', 'Save', 'Edit', 'Remove', 'Open cart, 6 items']) expect(isStepper(n)).toBe(false);
   });
 });

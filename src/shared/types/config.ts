@@ -488,6 +488,8 @@ export interface Settings {
   knownToolIds?: string[];
   /** Which version of the setup that comes with the extension is in here (see builtIn). */
   builtInStamp?: string;
+  /** The built-in Indici agents were taken away from this account (once; sijjeeladmin keeps them). */
+  indiciAgentsRemoved?: boolean;
   /**
    * Knowledge bases the user deleted (their ids, newest last). Only these are deleted from the cloud: a knowledge base
    * that is just missing in this browser (its data cleared, another account's data here) never deletes the cloud's.
