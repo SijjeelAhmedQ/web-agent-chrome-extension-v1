@@ -8,6 +8,12 @@ const kb = (id: string, updatedAt: number, entries: { title: string; source?: 'm
   ({ id, name: 'site', sites: ['site.test'], startUrl: '', enabled: true, neverClick: [], pages: [], createdAt: 0, updatedAt, entries: entries.map((e, i) => ({ id: `${id}${i}`, kind: 'rule', content: 'x', enabled: true, createdAt: 0, ...e })) }) as KnowledgeBase;
 
 describe('the cloud copy of the setup', () => {
+  it('is the same text however its keys were ordered (chrome.storage sorts them; a setup made in memory does not)', () => {
+    const a = normalizeConfig({});
+    const sorted = JSON.parse(JSON.stringify(a, (_k, v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([x], [y]) => (x < y ? -1 : 1))) : v)));
+    expect(cloudConfig(sorted)).toBe(cloudConfig(a));
+  });
+
   it('never holds an API key, and the browser keeps its own', () => {
     const local = normalizeConfig({});
     local.providers = [{ ...local.providers[0], id: 'p1', apiKey: 'sk-or-secret', headroomToken: 'tok' } as never, ...local.providers.slice(1)];

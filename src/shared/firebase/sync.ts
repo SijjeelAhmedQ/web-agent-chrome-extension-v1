@@ -36,10 +36,21 @@ export function fingerprint(text: string): string {
   return `${(h1 >>> 0).toString(36)}${(h2 >>> 0).toString(36)}${text.length.toString(36)}`;
 }
 
-/** The setup that goes to the cloud: without secrets, and without the knowledge bases (they go apart). */
+/** JSON with each object's keys in order: the same setup is the same text however it was built. */
+function stableJson(value: unknown): string {
+  return JSON.stringify(value, (_key, v: unknown) =>
+    v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, (v as Record<string, unknown>)[k]])) : v,
+  );
+}
+
+/**
+ * The setup that goes to the cloud: without secrets, and without the knowledge bases (they go apart). Keys in order:
+ * chrome.storage hands objects back with sorted keys, and a setup made in memory (at sign-in) has them in any order —
+ * the same setup gave two texts, and the cloud check said "not all of it is in the cloud yet" for ever.
+ */
 export function cloudConfig(config: AppConfig): string {
   const { knowledgeBases: _kbs, ...rest } = stripKeys(config);
-  return JSON.stringify(rest);
+  return stableJson(rest);
 }
 
 /** The cloud's setup with this browser's secrets and knowledge bases put back. */

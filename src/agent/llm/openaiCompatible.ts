@@ -1,4 +1,5 @@
 import { headroomCompress } from './headroom';
+import { appName } from '@/shared/appName';
 import type { ProviderConfig } from '@/shared/types/config';
 import { thinkingOf } from '@/shared/utils';
 import { AgentError } from '@/shared/utils/errors';
@@ -119,7 +120,7 @@ export class OpenAICompatibleClient implements LlmClient {
     }
     if (/openrouter\.ai/.test(this.provider.baseUrl)) {
       h['HTTP-Referer'] = 'https://github.com/web-agent-chrome-extension';
-      h['X-Title'] = 'Web Agent';
+      h['X-Title'] = appName();
     }
     return h;
   }

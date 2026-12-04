@@ -2,24 +2,30 @@ import { Button, Input } from 'antd';
 import { Bot, MailCheck } from 'lucide-react';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { startSync, type SyncStatus } from '@/shared/firebase/sync';
-import { isAdmin, myProfile, touchProfile, watchDisabled } from '@/shared/firebase/profiles';
+import { myProfile, roleOf, touchProfile, watchDisabled, type Profile } from '@/shared/firebase/profiles';
 import { AccountContext } from '../hooks/useAccount';
+import { useAppName } from '../hooks/useAppName';
+import { watchBranding } from '@/shared/firebase/branding';
 import { Sparkle } from './Brand';
 import { getItem, setItem } from '@/shared/storage/storage';
 
-/** Who got in on this browser last (a member, an admin): shown at once next time, checked again behind. */
+/** Who got in on this browser last (a member; their role, as "uid:role"): shown at once next time, checked again behind. */
 const MEMBER_KEY = 'wa.member';
-const ADMIN_KEY = 'wa.admin';
+const ROLE_KEY = 'wa.role';
 import { authMessage, freshToken, refreshAccount, resendVerification, resetPassword, signOutNow, watchAccount, type Account } from '@/shared/firebase/app';
-import { emailFor, signIn, signUp, validUsername } from '@/shared/firebase/usernames';
+import { emailFor, isRootEmail, managesUsers, signIn, signUp, validUsername, type Role } from '@/shared/firebase/usernames';
 
 /**
  * Nothing of the extension without an account: the sign-in (or sign-up) screen until the user is signed in with a
  * verified e-mail, then the page itself.
  */
 export function AuthGate({ children }: { children: ReactNode }) {
+  const app = useAppName();
+  // The extension's name, from the cloud (signed in or not: the sign-in screen shows it).
+  useEffect(() => watchBranding(), []);
   const [account, setAccount] = useState<Account | null | undefined>(undefined);
-  const [admin, setAdmin] = useState(false);
+  const [role, setRole] = useState<Role>('controller');
+  const [profile, setProfile] = useState<Profile | null>(null);
   const [off, setOff] = useState(false);
   const [sync, setSync] = useState<SyncStatus>({ state: 'idle' });
   /** Has a profile — an admin added this account (undefined: still looking). */
@@ -38,17 +44,24 @@ export function AuthGate({ children }: { children: ReactNode }) {
     void getItem<string>(MEMBER_KEY).then((was) => {
       if (!gone && was === uid) setMember((m) => m ?? true);
     });
-    const isAdminNow = getItem<string>(ADMIN_KEY).then((was) => was === uid);
-    void isAdminNow.then((a) => !gone && a && setAdmin(true));
+    void getItem<string>(ROLE_KEY).then((was) => {
+      const [who, r] = (was ?? '').split(':');
+      if (!gone && who === uid && (r === 'admin' || r === 'superadmin')) setRole(r);
+    });
     // Only an account an admin added (it has a profile) gets in — and only then is anything synced.
     void freshToken()
-      .then(() => Promise.all([myProfile(uid), isAdmin(uid)]))
-      .then(([p, a]) => {
+      .then(async () => {
+        // The first Super Admin needs no invite: their profile is made at their first sign-in.
+        if (isRootEmail(account.email) && !(await myProfile(uid))) await touchProfile(account).catch(() => undefined);
+        return Promise.all([myProfile(uid), roleOf(uid, account.email)]);
+      })
+      .then(([p, r]) => {
         if (gone) return;
         setMember(!!p);
-        setAdmin(a);
+        setProfile(p);
+        setRole(r);
         void setItem(MEMBER_KEY, p ? uid : '');
-        void setItem(ADMIN_KEY, a ? uid : '');
+        void setItem(ROLE_KEY, `${uid}:${r}`);
         if (!p) return;
         void touchProfile(account).catch(() => undefined);
         void startSync(uid, (s) => {
@@ -62,25 +75,27 @@ export function AuthGate({ children }: { children: ReactNode }) {
       gone = true;
       stop?.();
       unwatchOff();
-      setAdmin(false);
+      setRole('controller');
+      setProfile(null);
       setOff(false);
       setMember(undefined);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per signed-in user
   }, [uid]);
-  if (account === undefined) return <Loading text="Opening Web Agent…" />;
+  if (account === undefined) return <Loading text={`Opening ${app}…`} />;
   if (!account) return <SignIn />;
   if (!account.emailVerified) return <Verify account={account} onVerified={setAccount} />;
   if (member === undefined) return <Loading text="Signing you in…" />;
   if (!member) return <NoAccess email={account.email ?? ''} />;
   if (off) return <SwitchedOff email={account.email ?? ''} />;
-  return <AccountContext.Provider value={{ account, admin, sync }}>{children}</AccountContext.Provider>;
+  return <AccountContext.Provider value={{ account, admin: managesUsers(role), superAdmin: role === 'superadmin', role, profile, reloadProfile: () => void myProfile(account.uid).then(setProfile), sync }}>{children}</AccountContext.Provider>;
 }
 
 /** Signed in, but no admin added this account: nothing of the extension, and the rules give it no data. */
 function NoAccess({ email }: { email: string }) {
+  const app = useAppName();
   return (
-    <Shell title="No access yet" sub={`${email} isn’t on Web Agent. Ask your admin to add you, then sign in again.`}>
+    <Shell title="No access yet" sub={`${email} isn’t on ${app}. Ask your admin to add you, then sign in again.`}>
       <Button size="large" block onClick={() => void signOutNow()}>
         Sign out
       </Button>
@@ -117,6 +132,7 @@ function Shell({ title, sub, children }: { title: string; sub: string; children:
 }
 
 function SignIn() {
+  const app = useAppName();
   // Signing in only — an admin makes the accounts (the sign-up form is kept for when that changes).
   const [mode] = useState<'in' | 'up'>('in');
   // Signing in: a username or an e-mail. Signing up: the e-mail, and a username of one's own.
@@ -158,7 +174,7 @@ function SignIn() {
   };
 
   return (
-    <Shell title={mode === 'in' ? 'Sign in to Web Agent' : 'Create your account'} sub={mode === 'in' ? 'Your agents, knowledge and history are kept with your account.' : 'You’ll get an e-mail to confirm it’s yours.'}>
+    <Shell title={mode === 'in' ? `Sign in to ${app}` : 'Create your account'} sub={mode === 'in' ? 'Your agents, knowledge and history are kept with your account.' : 'You’ll get an e-mail to confirm it’s yours.'}>
       <form className="auth-form" onSubmit={submit} noValidate>
         <label className="auth-label" htmlFor="auth-email">
           {mode === 'in' ? 'Username or e-mail' : 'E-mail'}

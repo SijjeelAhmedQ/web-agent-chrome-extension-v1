@@ -25,7 +25,7 @@ export async function emailFor(identifier: string): Promise<string> {
 }
 
 /** Takes the username for this account — or fails if someone has it. */
-async function claim(db: Firestore, uid: string, email: string, username: string, names: { firstName?: string; lastName?: string } = {}): Promise<void> {
+async function claim(db: Firestore, uid: string, email: string, username: string, names: { firstName?: string; lastName?: string } = {}, by = ''): Promise<void> {
   const name = cleanUsername(username);
   if (!NAME.test(name)) throw Object.assign(new Error('bad username'), { code: 'web-agent/bad-username' });
   await runTransaction(db, async (t) => {
@@ -34,7 +34,7 @@ async function claim(db: Firestore, uid: string, email: string, username: string
     t.set(ref, { uid, email });
   });
   const who = { ...(names.firstName?.trim() ? { firstName: names.firstName.trim() } : {}), ...(names.lastName?.trim() ? { lastName: names.lastName.trim() } : {}) };
-  await setDoc(doc(db, 'profiles', uid), { email, username: name, ...who, createdAt: Date.now(), lastSeen: Date.now() }, { merge: true });
+  await setDoc(doc(db, 'profiles', uid), { email, username: name, ...who, ...(by ? { by } : {}), createdAt: Date.now(), lastSeen: Date.now() }, { merge: true });
 }
 
 /** A new account: the e-mail, a username and a password; then the e-mail to confirm it. */
@@ -62,8 +62,23 @@ export async function signIn(identifier: string, password: string): Promise<void
  * An admin adds a user: the account is made in a Firebase app of its own (the admin stays signed in), with a password
  * no one knows; the user gets an e-mail to confirm the address and one to set their own password.
  */
-/** The two kinds of user: an admin manages the users; a controller does their own work. */
-export type Role = 'admin' | 'controller';
+/**
+ * The three kinds of user: a Super Admin manages everyone (and the shared tools and the extension's name); an Admin
+ * manages Admins and Controllers; a Controller only uses the extension.
+ */
+export type Role = 'superadmin' | 'admin' | 'controller';
+
+/** The first Super Admin: always one (the security rules say so too), and no one can change them. */
+export const ROOT_EMAIL = 'sijjeelsuperadmin@yopmail.com';
+export const isRootEmail = (email: string | null | undefined) => (email ?? '').trim().toLowerCase() === ROOT_EMAIL;
+
+/** Manages users (an Admin or a Super Admin). */
+export const managesUsers = (role: Role | undefined) => role === 'admin' || role === 'superadmin';
+
+/** The roles someone of `mine` may give, or change a user from: a Super Admin any; an Admin not Super Admin. */
+export const rolesFor = (mine: Role | undefined): Role[] => (mine === 'superadmin' ? ['controller', 'admin', 'superadmin'] : mine === 'admin' ? ['controller', 'admin'] : []);
+
+export const roleLabel = (role: Role | undefined) => (role === 'superadmin' ? 'Super Admin' : role === 'admin' ? 'Admin' : 'Controller');
 
 export interface NewUser {
   firstName: string;
@@ -77,20 +92,23 @@ export async function addUser({ firstName, lastName, username, email, role }: Ne
   if (!firstName.trim() || !lastName.trim()) throw Object.assign(new Error('names'), { code: 'web-agent/names' });
   if (!validUsername(username)) throw Object.assign(new Error('bad username'), { code: 'web-agent/bad-username' });
   // The invite first (only an admin can write it): without one, the rules let no account take a username or a profile.
-  await setDoc(doc(getFirestore(firebaseApp()), 'invites', email.trim().toLowerCase()), { by: firebaseAuth().currentUser?.uid ?? '', at: Date.now() });
+  const by = firebaseAuth().currentUser?.uid ?? '';
+  await setDoc(doc(getFirestore(firebaseApp()), 'invites', email.trim().toLowerCase()), { by, at: Date.now() });
   const app = initializeApp(FIREBASE_CONFIG, `add-user-${Date.now()}`);
   try {
     const auth = initializeAuth(app, { persistence: inMemoryPersistence });
     const secret = `${crypto.randomUUID()}A1!`;
     const cred = await createUserWithEmailAndPassword(auth, email.trim(), secret);
     try {
-      await claim(getFirestore(app), cred.user.uid, cred.user.email ?? email.trim(), username, { firstName, lastName });
+      // "by": the admin adding them — they see and manage only the users they added.
+      await claim(getFirestore(app), cred.user.uid, cred.user.email ?? email.trim(), username, { firstName, lastName }, by);
     } catch (err) {
       await cred.user.delete().catch(() => undefined);
       throw err;
     }
-    // An admin: so marked by the admin adding them (the rules let only an admin write it).
-    if (role === 'admin') await setDoc(doc(getFirestore(firebaseApp()), 'admins', cred.user.uid), { role: 'admin', by: firebaseAuth().currentUser?.uid ?? '', at: Date.now() });
+    // An Admin or a Super Admin: so marked by the one adding them (the rules let only an Admin give "admin", and only a
+    // Super Admin "superadmin").
+    if (role !== 'controller') await setDoc(doc(getFirestore(firebaseApp()), 'admins', cred.user.uid), { role, by, at: Date.now() });
     // Our own e-mail with both steps (server/); else Firebase's two plain ones.
     if (!(await mailInvite(email))) {
       await sendEmailVerification(cred.user);

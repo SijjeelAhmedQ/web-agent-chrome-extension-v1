@@ -1,4 +1,5 @@
 import { App, Button } from 'antd';
+import { useAppName } from '../../hooks/useAppName';
 import { RotateCcw, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { FRESH_INSTALL_KEY, mergeConfig } from '@/shared/storage/configStore';
@@ -13,6 +14,7 @@ import { configActions } from '@/store/configSlice';
  * everything it stored — offers to bring the setup back from the automatic backup file.
  */
 export function RestoreBanner() {
+  const app = useAppName();
   const [show, setShow] = useState(false);
   const config = useAppSelector((s) => s.config.config);
   const dispatch = useAppDispatch();
@@ -38,7 +40,7 @@ export function RestoreBanner() {
       message.success(`Restored ${added.agents} agents, ${added.sites} sites, ${added.skills} skills and ${added.customTools} tools${days ? `, and ${days} days of cost` : ''}`);
       done();
     } catch {
-      message.error("That file isn't a Web Agent backup.");
+      message.error(`That file isn't a ${app} backup.`);
     }
   };
 
@@ -47,7 +49,7 @@ export function RestoreBanner() {
     <div className="restore-banner" role="region" aria-label="Restore from backup">
       <RotateCcw size={18} aria-hidden />
       <div className="restore-banner-text">
-        <strong>Had Web Agent before?</strong> Bring back your agents, sites, knowledge, skills, tools and cost record from the backup in{' '}
+        <strong>Had {app} before?</strong> Bring back your agents, sites, knowledge, skills, tools and cost record from the backup in{' '}
         <code>Downloads\WebAgent\web-agent-backup.json</code>.
       </div>
       <input

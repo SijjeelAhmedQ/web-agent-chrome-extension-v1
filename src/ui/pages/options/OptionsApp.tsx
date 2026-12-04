@@ -10,6 +10,7 @@ import { Globe,
   Monitor,
   Moon,
   Palette,
+  PenLine,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
@@ -27,6 +28,7 @@ import type { ThemeMode } from '@/shared/types/config';
 import { useAppDispatch, useAppSelector } from '@/store';
 import { configActions } from '@/store/configSlice';
 import { BrandMark } from '../../components/Brand';
+import { useAppName } from '../../hooks/useAppName';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { ActivityPage } from './ActivityPage';
 import { AgentsPage } from './AgentsPage';
@@ -39,6 +41,7 @@ import { SkillsPage } from './SkillsPage';
 import { ToolsPage } from './ToolsPage';
 import { VoicePage } from './VoicePage';
 import { AccountPage, AdminPage } from './AccountPages';
+import { BrandingPage } from './BrandingPage';
 import { useAccount } from '../../hooks/useAccount';
 
 const NAV = [
@@ -76,6 +79,7 @@ const NAV = [
     items: [
       { to: '/account', label: 'Account', icon: UserRound },
       { to: '/admin', label: 'Users', icon: Users, admin: true },
+      { to: '/branding', label: 'Branding', icon: PenLine, superAdmin: true },
     ],
   },
 ];
@@ -100,9 +104,11 @@ function ThemeSwitch() {
 function NavList({ compact, onNavigate }: { compact: boolean; onNavigate?: () => void }) {
   const hydrated = useAppSelector((s) => s.config.hydrated);
   const providers = useAppSelector((s) => s.config.config.providers.length);
-  // Users (the admin page) only for an admin.
-  const admin = useAccount()?.admin ?? false;
-  const nav = NAV.map((g) => ({ ...g, items: g.items.filter((i) => !('admin' in i && i.admin) || admin) }));
+  // Users (the admin page) only for an admin; Branding only for a Super Admin.
+  const account = useAccount();
+  const admin = account?.admin ?? false;
+  const superAdmin = account?.superAdmin ?? false;
+  const nav = NAV.map((g) => ({ ...g, items: g.items.filter((i) => (!('admin' in i && i.admin) || admin) && (!('superAdmin' in i && i.superAdmin) || superAdmin)) }));
   return (
     <nav className="sidebar-nav">
       {nav.map((g) => (
@@ -132,19 +138,21 @@ function NavList({ compact, onNavigate }: { compact: boolean; onNavigate?: () =>
 
 /** Phone: a top bar with the section name and a menu button that opens the navigation. */
 function MobileBar({ onMenu }: { onMenu: () => void }) {
+  const app = useAppName();
   return (
     <header className="mobile-bar">
       <button type="button" className="icon-btn" aria-label="Open menu" onClick={onMenu}>
         <Menu size={20} />
       </button>
       <BrandMark size={26} />
-      <span className="mobile-title">Web Agent</span>
+      <span className="mobile-title">{app}</span>
       <span className="mobile-sub">Configuration</span>
     </header>
   );
 }
 
 function Shell() {
+  const app = useAppName();
   const hydrated = useAppSelector((s) => s.config.hydrated);
   const providers = useAppSelector((s) => s.config.config.providers.length);
   const version = typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : 'dev';
@@ -159,7 +167,7 @@ function Shell() {
     <div className="sidebar-brand">
       <BrandMark size={30} />
       <div className="sidebar-brand-text">
-        <div className="sidebar-title">Web Agent</div>
+        <div className="sidebar-title">{app}</div>
         <div className="sidebar-sub">Configuration</div>
       </div>
     </div>
@@ -217,6 +225,7 @@ function Shell() {
               <Route path="/cost" element={<CostPage />} />
               <Route path="/account" element={<AccountPage />} />
               <Route path="/admin" element={<AdminPage />} />
+              <Route path="/branding" element={<BrandingPage />} />
               <Route path="*" element={<Navigate to="/agents" replace />} />
             </Routes>
           </div>

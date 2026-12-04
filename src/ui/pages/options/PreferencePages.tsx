@@ -1,4 +1,6 @@
 import { App, Button, Checkbox, Input, Select, Slider, Switch } from 'antd';
+import { appName } from '@/shared/appName';
+import { useAppName } from '../../hooks/useAppName';
 import { Ban, Download, Lock, Monitor, Moon, Sun, Upload, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { defaultConfig } from '@/shared/constants/defaults';
@@ -23,11 +25,12 @@ function useSettings() {
 /* ---------------- General ---------------- */
 
 export function GeneralPage() {
+  const app = useAppName();
   const [settings, update] = useSettings();
   const agents = useAppSelector((s) => s.config.config.agents);
   return (
     <>
-      <PageHeader title="General" description="The basics of how Web Agent starts and behaves." />
+      <PageHeader title="General" description={`The basics of how ${app} starts and behaves.`} />
       <Section>
         <SettingRow label="Default agent" description="The agent the side panel opens with.">
           <Select
@@ -240,16 +243,17 @@ export function PermissionsPage() {
 /* ---------------- Privacy ---------------- */
 
 export function PrivacyPage() {
+  const app = useAppName();
   const [settings, update] = useSettings();
   const taskCount = useAppSelector((s) => s.history.tasks.length);
   const { modal, message } = App.useApp();
   return (
     <>
-      <PageHeader title="Privacy" description="What Web Agent keeps, and what leaves your browser." />
+      <PageHeader title="Privacy" description={`What ${app} keeps, and what leaves your browser.`} />
       <Section title="Where your data goes">
         <ul className="flow-list">
           <li>
-            <strong>Pages are read only during a task.</strong> Web Agent looks at a page when you ask it to do something there — never in the background.
+            <strong>Pages are read only during a task.</strong> {app} looks at a page when you ask it to do something there — never in the background.
           </li>
           <li>
             <strong>Page content goes only to the model you chose</strong> for that agent, as part of the task. Local models keep everything on this computer.
@@ -337,7 +341,7 @@ export function AdvancedPage() {
         },
       });
     } catch {
-      message.error("That file isn't a Web Agent configuration.");
+      message.error(`That file isn't a ${appName()} configuration.`);
     }
   };
 
@@ -371,7 +375,7 @@ export function AdvancedPage() {
         },
       });
     } catch {
-      message.error("That file isn't a Web Agent configuration.");
+      message.error(`That file isn't a ${appName()} configuration.`);
     }
   };
 

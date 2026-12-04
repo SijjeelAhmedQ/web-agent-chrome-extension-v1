@@ -3,12 +3,17 @@ rules_version = '2';
 // Web Agent.
 // - Each signed-in user with a confirmed e-mail reads and writes only their own data (users/{uid}/...), unless an admin
 //   switched them off.
-// - profiles/{uid}: the user writes their own (e-mail, when last seen) but never "disabled"; an admin reads them all
-//   and switches a user off or on.
-// - admins/{uid}: who is an admin (everyone else is a controller). The first one is made in the Firebase console;
-//   after that an admin makes or unmakes others — never themselves (no one makes themselves one).
+// - profiles/{uid}: the user writes their own (e-mail, when last seen) but never "disabled"; an admin reads them all,
+//   and changes the names of, or switches off or on, a user they may manage (canManage).
+// - admins/{uid}: who manages users, and how — role "superadmin" or "admin" (everyone else is a controller). The first
+//   Super Admin is the ROOT e-mail below (no document needed; no one can change them). A Super Admin makes or changes
+//   Super Admins, Admins and Controllers; an Admin only Admins and Controllers, and never touches a Super Admin; no one
+//   changes themselves.
 // - invites/{email}: written by an admin before adding a user; only an invited e-mail gets a username and a profile,
 //   and only an account with a profile reads or writes any data — no one can sign themselves up.
+// - shared/tools: the one tool list everyone uses (each user can still switch a tool off for themselves, in their own
+//   data); only a Super Admin changes it. shared/branding: the extension's name; anyone reads it (the sign-in screen
+//   shows it), only a Super Admin changes it.
 // - Everything else: closed to everyone.
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -16,11 +21,44 @@ service cloud.firestore {
     function signedIn() {
       return request.auth != null && request.auth.token.email_verified == true;
     }
+    // The first Super Admin: always one, whatever the admins collection says.
+    function isRootEmail(email) {
+      return email.lower() == 'sijjeelsuperadmin@yopmail.com';
+    }
+    function roleOf(uid) {
+      return exists(/databases/$(database)/documents/admins/$(uid))
+        ? get(/databases/$(database)/documents/admins/$(uid)).data.get('role', 'admin')
+        : 'controller';
+    }
+    function isSuper() {
+      return signedIn() && (isRootEmail(request.auth.token.email) || roleOf(request.auth.uid) == 'superadmin');
+    }
+    // Manages users: an Admin or a Super Admin.
     function isAdmin() {
-      return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+      return signedIn() && (isSuper() || exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+    function isRootUser(uid) {
+      return exists(/databases/$(database)/documents/profiles/$(uid))
+        && isRootEmail(get(/databases/$(database)/documents/profiles/$(uid)).data.get('email', ''));
+    }
+    // Who added this user (profiles/{uid}.by — the admin's uid).
+    function addedBy(uid) {
+      return exists(/databases/$(database)/documents/profiles/$(uid))
+        ? get(/databases/$(database)/documents/profiles/$(uid)).data.get('by', '')
+        : '';
+    }
+    // May the one asking see this user? A Super Admin everyone; an Admin only those they added (never a Super Admin).
+    function canSee(uid) {
+      return isSuper() || (isAdmin() && addedBy(uid) == request.auth.uid && roleOf(uid) != 'superadmin');
+    }
+    // May the one asking change this user (role, names, switched off)? Never themselves, never ROOT; a Super Admin
+    // anyone else; an Admin only those they added.
+    function canManage(uid) {
+      return request.auth.uid != uid && !isRootUser(uid) && canSee(uid);
     }
     function invited() {
-      return request.auth != null && exists(/databases/$(database)/documents/invites/$(request.auth.token.email.lower()));
+      return request.auth != null && (isRootEmail(request.auth.token.email)
+        || exists(/databases/$(database)/documents/invites/$(request.auth.token.email.lower())));
     }
     function member(uid) {
       return exists(/databases/$(database)/documents/profiles/$(uid));
@@ -33,9 +71,9 @@ service cloud.firestore {
     match /users/{uid}/{document=**} {
       allow read, write: if signedIn() && request.auth.uid == uid && member(uid) && !switchedOff(uid);
     }
-    // An admin sees what each user spent (nothing else of theirs).
+    // An admin sees what each user they may see spent (nothing else of theirs).
     match /users/{uid}/costs/{device} {
-      allow read: if isAdmin();
+      allow read: if canSee(uid);
     }
 
     // usernames/{name}: the e-mail to sign in with a username. One name can be looked up (no list: no one collects the
@@ -52,29 +90,52 @@ service cloud.firestore {
     }
 
     match /profiles/{uid} {
-      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
-      // Made when the account is (before its e-mail is confirmed): its own, never "disabled".
+      // An Admin lists only the users they added: their query asks for by == their uid. (Someone made a Super Admin
+      // gets "by" = that Super Admin, so no Admin sees them.)
+      allow read: if signedIn() && (request.auth.uid == uid || isSuper()
+        || (isAdmin() && resource.data.get('by', '') == request.auth.uid));
+      // Made when the account is (before its e-mail is confirmed): its own, never "disabled"; "by" is who invited it.
       allow create: if invited() && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['email', 'username', 'firstName', 'lastName', 'lastSeen', 'createdAt']);
+        && request.resource.data.keys().hasOnly(['email', 'username', 'firstName', 'lastName', 'lastSeen', 'createdAt', 'by'])
+        && (!('by' in request.resource.data)
+          || request.resource.data.by == get(/databases/$(database)/documents/invites/$(request.auth.token.email.lower())).data.get('by', ''));
       allow update: if signedIn() && (
         (request.auth.uid == uid
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['email', 'username', 'lastSeen']))
-        || (isAdmin() && request.auth.uid != uid
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['disabled']))
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['email', 'username', 'lastSeen', 'firstName', 'lastName']))
+        || (canManage(uid)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['disabled', 'firstName', 'lastName']))
+        // A Super Admin sets "by": from the invite, for users added before it was kept; to themselves, on making
+        // someone a Super Admin.
+        || (isSuper() && request.auth.uid != uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['by']))
       );
       allow delete: if false;
     }
 
+    // An Admin sees and writes only their own invites; a Super Admin all.
     match /invites/{email} {
-      allow read, write: if isAdmin();
+      allow get: if isSuper() || (isAdmin() && resource.data.get('by', '') == request.auth.uid);
+      allow list: if isSuper();
+      allow create: if isAdmin() && request.resource.data.by == request.auth.uid;
+      allow update, delete: if isSuper() || (isAdmin() && resource.data.get('by', '') == request.auth.uid);
     }
 
     match /admins/{uid} {
-      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
-      allow create: if isAdmin() && request.auth.uid != uid
-        && request.resource.data.keys().hasOnly(['role', 'by', 'at']);
-      allow update: if false;
-      allow delete: if isAdmin() && request.auth.uid != uid;
+      allow read: if signedIn() && (request.auth.uid == uid || canSee(uid));
+      // Only a Super Admin gives the role "superadmin"; an Admin gives "admin" only.
+      allow create, update: if canManage(uid)
+        && request.resource.data.keys().hasOnly(['role', 'by', 'at'])
+        && (request.resource.data.role == 'admin' || (request.resource.data.role == 'superadmin' && isSuper()));
+      allow delete: if canManage(uid);
+    }
+
+    match /shared/tools {
+      allow read: if signedIn() && member(request.auth.uid) && !switchedOff(request.auth.uid);
+      allow write: if isSuper();
+    }
+    match /shared/branding {
+      allow read: if true;
+      allow write: if isSuper();
     }
 
     match /{document=**} {

@@ -1,13 +1,14 @@
 import { App, Button, Empty, Input, Modal, Popconfirm, Segmented, Select, Table, Tag, Tooltip } from 'antd';
-import { CheckCircle2, CloudOff, KeyRound, LogOut, Mail, RefreshCw, ShieldCheck, UserPlus, UserRound } from 'lucide-react';
+import { CheckCircle2, CloudOff, KeyRound, LogOut, Mail, Pencil, RefreshCw, ShieldCheck, UserPlus, UserRound } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { authMessage, resetPassword, signOutNow } from '@/shared/firebase/app';
 import { mailInvite } from '@/shared/firebase/mail';
-import { addUser, chooseUsername, validUsername, type NewUser, type Role } from '@/shared/firebase/usernames';
-import { fullName, listProfiles, myProfile, sendReset, setDisabled, setRole, type Profile } from '@/shared/firebase/profiles';
+import { addUser, chooseUsername, isRootEmail, roleLabel, rolesFor, validUsername, type NewUser, type Role } from '@/shared/firebase/usernames';
+import { fullName, listProfiles, myProfile, sendReset, setDisabled, setNames, setRole, type Profile } from '@/shared/firebase/profiles';
 import type { SyncStatus } from '@/shared/firebase/sync';
 import { useAccount } from '../../hooks/useAccount';
+import { useAppName } from '../../hooks/useAppName';
 import { PageHeader, Section, SettingRow } from './parts';
 import { CloudCheckSection } from './CloudCheck';
 
@@ -32,6 +33,7 @@ export function syncLine(s: SyncStatus): string {
 }
 
 export function AccountPage() {
+  const app = useAppName();
   const state = useAccount();
   const { message } = App.useApp();
   const [, tick] = useState(0);
@@ -46,7 +48,7 @@ export function AccountPage() {
     if (uid) void myProfile(uid).then(setProfile);
   }, [uid]);
   if (!state) return null;
-  const { account, admin, sync } = state;
+  const { account, admin, role, sync } = state;
   const pick = () =>
     void chooseUsername(newName)
       .then(() => {
@@ -76,7 +78,7 @@ export function AccountPage() {
           <span className="account-email">
             <UserRound size={15} aria-hidden /> {account.email}
             <Tag icon={admin ? <ShieldCheck size={12} /> : undefined} className="account-tag">
-              {admin ? 'Admin' : 'Controller'}
+              {roleLabel(role)}
             </Tag>
           </span>
         </SettingRow>
@@ -93,7 +95,7 @@ export function AccountPage() {
           </Button>
         </SettingRow>
         <SettingRow label="Sign out" description="This browser forgets the account until you sign in again. Your data stays in the cloud.">
-          <Popconfirm title="Sign out of Web Agent?" okText="Sign out" onConfirm={() => void signOutNow()}>
+          <Popconfirm title={`Sign out of ${app}?`} okText="Sign out" onConfirm={() => void signOutNow()}>
             <Button danger icon={<LogOut size={15} />}>
               Sign out
             </Button>
@@ -120,6 +122,7 @@ export function AccountPage() {
 const invited = (u: Profile) => !u.disabled && !!u.createdAt && u.lastSeen - u.createdAt < 10_000;
 
 export function AdminPage() {
+  const app = useAppName();
   const state = useAccount();
   const { message } = App.useApp();
   const [users, setUsers] = useState<Profile[] | null>(null);
@@ -130,7 +133,7 @@ export function AdminPage() {
   const load = (asked = false) => {
     setError('');
     setRefreshing(true);
-    void listProfiles()
+    void listProfiles(state?.account.uid ?? '', !!state?.superAdmin)
       .then((list) => {
         setUsers(list);
         if (asked) message.success(`List updated — ${list.length} user${list.length === 1 ? '' : 's'}`);
@@ -140,7 +143,7 @@ export function AdminPage() {
   };
   useEffect(() => {
     if (state?.admin) load();
-  }, [state?.admin]);
+  }, [state?.admin, state?.superAdmin]);
   const shown = useMemo(() => (users ?? []).filter((u) => `${u.email} ${u.username ?? ''} ${fullName(u)}`.toLowerCase().includes(query.trim().toLowerCase())), [users, query]);
   const [adding, setAdding] = useState(false);
   const blank: NewUser = { firstName: '', lastName: '', username: '', email: '', role: 'controller' };
@@ -148,14 +151,35 @@ export function AdminPage() {
   const field = (k: keyof NewUser) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const formOk = !!form.firstName.trim() && !!form.lastName.trim() && validUsername(form.username) && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(form.email.trim());
   const [addBusy, setAddBusy] = useState(false);
+  const [editing, setEditing] = useState<Profile | null>(null);
+  const [names, setNamesForm] = useState({ firstName: '', lastName: '' });
   if (!state) return null;
   if (!state.admin) return <Navigate to="/account" replace />;
+  /** The roles this admin may give (an Admin never gives Super Admin). */
+  const roles = rolesFor(state.role);
+  const roleOptions = roles.map((r) => ({ value: r, label: roleLabel(r) }));
+  /** May this admin change the user? Never themselves, never the first Super Admin; a Super Admin only if one too. */
+  const mayManage = (u: Profile) => u.uid !== state.account.uid && !isRootEmail(u.email) && (state.superAdmin || (u.role !== 'superadmin' && u.by === state.account.uid));
+  /** Their name: those they may manage, and their own. */
+  const mayRename = (u: Profile) => u.uid === state.account.uid || mayManage(u);
+  const saveNames = () => {
+    const u = editing;
+    if (!u) return;
+    void setNames(u.uid, names.firstName, names.lastName)
+      .then(() => {
+        message.success('Name saved');
+        setUsers((list) => (list ?? []).map((x) => (x.uid === u.uid ? { ...x, firstName: names.firstName.trim(), lastName: names.lastName.trim() } : x)));
+        setEditing(null);
+        if (u.uid === state.account.uid) state.reloadProfile();
+      })
+      .catch(() => message.error('Couldn’t save it.'));
+  };
 
   const add = () => {
     setAddBusy(true);
     void addUser(form)
       .then(() => {
-        message.success(`${form.firstName.trim()} ${form.lastName.trim()} added as ${form.role === 'admin' ? 'an admin' : 'a controller'} — they got e-mails to confirm the address and set a password.`);
+        message.success(`${form.firstName.trim()} ${form.lastName.trim()} added as ${roleLabel(form.role)} — they got e-mails to confirm the address and set a password.`);
         setAdding(false);
         setForm(blank);
         setTimeout(load, 1500);
@@ -165,9 +189,9 @@ export function AdminPage() {
   };
 
   const changeRole = (u: Profile, role: Role) =>
-    void setRole(u.uid, role)
+    void setRole(u.uid, role, state.account.uid)
       .then(() => {
-        message.success(`${fullName(u) || u.email} is now ${role === 'admin' ? 'an admin' : 'a controller'}`);
+        message.success(`${fullName(u) || u.email} is now ${roleLabel(role)}`);
         setUsers((list) => (list ?? []).map((x) => (x.uid === u.uid ? { ...x, role } : x)));
       })
       .catch(() => message.error('Couldn’t change the role.'));
@@ -175,7 +199,7 @@ export function AdminPage() {
   const toggle = (u: Profile) =>
     void setDisabled(u.uid, !u.disabled)
       .then(() => {
-        message.success(u.disabled ? `${u.email} can use Web Agent again` : `${u.email} is switched off`);
+        message.success(u.disabled ? `${u.email} can use ${app} again` : `${u.email} is switched off`);
         setUsers((list) => (list ?? []).map((x) => (x.uid === u.uid ? { ...x, disabled: !u.disabled } : x)));
       })
       .catch(() => message.error('Couldn’t change it.'));
@@ -184,7 +208,7 @@ export function AdminPage() {
     <>
       <PageHeader
         title="Users"
-        description="Everyone who signed in to Web Agent. Switch someone off and they can’t use it or read their data until you switch them on again."
+        description={`Everyone who signed in to ${app}. Switch someone off and they can’t use it or read their data until you switch them on again.`}
         actions={
           <span className="admin-actions">
             <Button icon={<RefreshCw size={15} className={refreshing ? 'spin' : undefined} />} disabled={refreshing} onClick={() => load(true)}>
@@ -238,12 +262,33 @@ export function AdminPage() {
             aria-labelledby="add-role"
             value={form.role}
             onChange={(role) => setForm((f) => ({ ...f, role }))}
-            options={[
-              { value: 'controller', label: 'Controller' },
-              { value: 'admin', label: 'Admin' },
-            ]}
+            options={roleOptions}
           />
-          <p className="auth-hint">{form.role === 'admin' ? 'An admin adds users, changes their role and switches them off or on.' : 'A controller does their own work only.'}</p>
+          <p className="auth-hint">
+            {form.role === 'superadmin'
+              ? 'A Super Admin manages everyone, the shared tools and the extension’s name.'
+              : form.role === 'admin'
+                ? 'An Admin adds Admins and Controllers, changes their role and name, and switches them off or on.'
+                : `A Controller only uses ${app} — they can’t add or change anyone.`}
+          </p>
+        </div>
+      </Modal>
+      <Modal open={!!editing} title={`Edit ${editing ? fullName(editing) || editing.email : ''}`} okText="Save" okButtonProps={{ disabled: !names.firstName.trim() || !names.lastName.trim() }} onOk={saveNames} onCancel={() => setEditing(null)} destroyOnHidden>
+        <div className="auth-form">
+          <div className="add-names">
+            <span>
+              <label className="auth-label" htmlFor="edit-first">
+                First name
+              </label>
+              <Input id="edit-first" value={names.firstName} onChange={(e) => setNamesForm((n) => ({ ...n, firstName: e.target.value }))} autoComplete="off" />
+            </span>
+            <span>
+              <label className="auth-label" htmlFor="edit-last">
+                Last name
+              </label>
+              <Input id="edit-last" value={names.lastName} onChange={(e) => setNamesForm((n) => ({ ...n, lastName: e.target.value }))} autoComplete="off" />
+            </span>
+          </div>
         </div>
       </Modal>
       <Section>
@@ -278,24 +323,22 @@ export function AdminPage() {
               title: 'Role',
               dataIndex: 'role',
               filters: [
+                { text: 'Super Admin', value: 'superadmin' },
                 { text: 'Admin', value: 'admin' },
                 { text: 'Controller', value: 'controller' },
               ],
               onFilter: (v, u) => u.role === v,
               render: (role: Role | undefined, u) =>
-                u.uid === state.account.uid ? (
-                  <Tag className="account-tag">{role === 'admin' ? 'Admin' : 'Controller'}</Tag>
+                !mayManage(u) ? (
+                  <Tag className="account-tag">{roleLabel(role)}</Tag>
                 ) : (
                   <Select<Role>
                     size="small"
                     value={role ?? 'controller'}
                     aria-label={`Role of ${u.email}`}
                     onChange={(next) => changeRole(u, next)}
-                    options={[
-                      { value: 'controller', label: 'Controller' },
-                      { value: 'admin', label: 'Admin' },
-                    ]}
-                    style={{ width: 120 }}
+                    options={roleOptions}
+                    style={{ width: 130 }}
                   />
                 ),
             },
@@ -334,6 +377,19 @@ export function AdminPage() {
                       />
                     </Tooltip>
                   )}
+                  {mayRename(u) && (
+                    <Tooltip title={u.uid === state.account.uid ? 'Edit your name' : 'Edit their name'}>
+                      <Button
+                        size="small"
+                        icon={<Pencil size={14} />}
+                        aria-label={`Edit the name of ${u.email}`}
+                        onClick={() => {
+                          setNamesForm({ firstName: u.firstName ?? '', lastName: u.lastName ?? '' });
+                          setEditing(u);
+                        }}
+                      />
+                    </Tooltip>
+                  )}
                   <Tooltip title="E-mail them a link to set a new password">
                     <Button
                       size="small"
@@ -346,10 +402,10 @@ export function AdminPage() {
                       }
                     />
                   </Tooltip>
-                  {u.uid !== state.account.uid && (
+                  {mayManage(u) && (
                     <Popconfirm
                       title={u.disabled ? `Switch ${u.email} on again?` : `Switch ${u.email} off?`}
-                      description={u.disabled ? undefined : 'They can’t use Web Agent or read their data until you switch them on.'}
+                      description={u.disabled ? undefined : `They can’t use ${app} or read their data until you switch them on.`}
                       okText={u.disabled ? 'Switch on' : 'Switch off'}
                       okButtonProps={{ danger: !u.disabled }}
                       onConfirm={() => toggle(u)}
