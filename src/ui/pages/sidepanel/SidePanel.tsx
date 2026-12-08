@@ -20,6 +20,7 @@ import { useCrawler } from '../../hooks/useCrawler';
 import { openConfiguration } from '../../utils/navigation';
 import { AgentSwitcher } from './AgentSwitcher';
 import { AccountChip } from '../../components/AccountChip';
+import { useCan } from '../../hooks/useAccount';
 import { CrawlView } from './CrawlView';
 import { KnowledgeCheckView } from './KnowledgeCheckView';
 import { isCheckRequest } from '@/agent/crawler/knowledgeCheck';
@@ -54,7 +55,10 @@ export function SidePanel() {
   const siteKb = knowledgeBaseFor(config, tab.url);
   const hasKnowledge = !!siteKb && siteKb.entries.some((e) => e.enabled);
   const [knowledgeDismissed, setKnowledgeDismissed] = useState('');
-  const offerKnowledge = !!site && !hasKnowledge && providers.length > 0 && siteMode !== 'blocked' && !tab.restricted && knowledgeDismissed !== site;
+  // "Learn this site" (the crawler): only for a role that may (Access rights).
+  const can = useCan();
+  const canCrawl = can('sites.crawl');
+  const offerKnowledge = canCrawl && !!site && !hasKnowledge && providers.length > 0 && siteMode !== 'blocked' && !tab.restricted && knowledgeDismissed !== site;
 
   // On a site with its own agents, the site's first agent takes over when you arrive there.
   const sitesHere = sitesFor(config, tab.url);
@@ -113,7 +117,7 @@ export function SidePanel() {
 
   const onSend = useCallback(
     (text: string) => {
-      if (isLearnRequest(text)) {
+      if (canCrawl && isLearnRequest(text)) {
         learn();
         return;
       }
@@ -125,7 +129,7 @@ export function SidePanel() {
       setView('chat');
       void send(text);
     },
-    [send, learn],
+    [send, learn, canCrawl],
   );
 
   // ---- Hands-free voice: replies steer the agent, anything else is a new request.
@@ -247,7 +251,7 @@ export function SidePanel() {
     <div className="panel">
       <header className="panel-head">
         <AgentSwitcher
-          agents={[...offered, KNOWLEDGE_AGENT]}
+          agents={canCrawl || crawler.active ? [...offered, KNOWLEDGE_AGENT] : offered}
           title={siteAgents.length ? `Agents for ${siteHere!.name}` : 'Agents'}
           active={view === 'learn' || crawler.active ? KNOWLEDGE_AGENT : agent}
           disabled={running || crawler.active}
@@ -275,14 +279,18 @@ export function SidePanel() {
           overlayClassName="head-menu"
           menu={{
             items: [
-              {
-                key: 'learn',
-                icon: <GraduationCap size={15} />,
-                label: crawler.active ? 'Learning this site…' : view === 'learn' ? 'Back to chat' : 'Learn this site',
-                onClick: () => setView((v) => (v === 'learn' ? 'chat' : 'learn')),
-              },
-              { key: 'cost', icon: <Wallet size={15} />, label: 'Cost & usage', onClick: () => void openConfiguration('/cost') },
-              { type: 'divider' },
+              ...(canCrawl || crawler.active
+                ? [
+                    {
+                      key: 'learn',
+                      icon: <GraduationCap size={15} />,
+                      label: crawler.active ? 'Learning this site…' : view === 'learn' ? 'Back to chat' : 'Learn this site',
+                      onClick: () => setView((v) => (v === 'learn' ? 'chat' : 'learn')),
+                    },
+                  ]
+                : []),
+              ...(can('page.cost') ? [{ key: 'cost', icon: <Wallet size={15} />, label: 'Cost & usage', onClick: () => void openConfiguration('/cost') }] : []),
+              { type: 'divider' as const },
               { key: 'settings', icon: <Settings2 size={15} />, label: 'Settings', onClick: () => void openConfiguration('/agents') },
             ],
           }}

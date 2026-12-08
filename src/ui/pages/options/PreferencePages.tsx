@@ -7,7 +7,9 @@ import { defaultConfig } from '@/shared/constants/defaults';
 import { BACKUP_AT_KEY, mergeConfig, normalizeConfig, stripKeys } from '@/shared/storage/configStore';
 import { ledgerIn, restoreLedger } from '@/shared/storage/costLedger';
 import { getItem } from '@/shared/storage/storage';
-import { clearHistory } from '@/shared/storage/historyStore';
+import { removeTasks } from '@/shared/firebase/sync';
+import { logEvent } from '@/shared/firebase/audit';
+import { useAccount, useCan } from '../../hooks/useAccount';
 import type { AppConfig, ConfirmationPolicy, ThemeMode } from '@/shared/types/config';
 import { isExtensionContext } from '@/shared/utils';
 import { useAppDispatch, useAppSelector } from '@/store';
@@ -247,6 +249,8 @@ export function PrivacyPage() {
   const [settings, update] = useSettings();
   const taskCount = useAppSelector((s) => s.history.tasks.length);
   const { modal, message } = App.useApp();
+  const uid = useAccount()?.account.uid;
+  const mayClear = useCan()('activity.clear');
   return (
     <>
       <PageHeader title="Privacy" description={`What ${app} keeps, and what leaves your browser.`} />
@@ -282,6 +286,7 @@ export function PrivacyPage() {
             ]}
           />
         </SettingRow>
+        {mayClear && (
         <SettingRow label="Clear activity" description={`${taskCount} task${taskCount === 1 ? '' : 's'} saved.`}>
           <Button
             danger
@@ -289,19 +294,25 @@ export function PrivacyPage() {
             onClick={() =>
               modal.confirm({
                 title: 'Clear all activity?',
-                content: 'This removes every saved task. It can’t be undone.',
-                okText: 'Clear',
+                content: 'Every task and chat is removed, here and on your other browsers. It can’t be undone.',
+                okText: 'Clear all',
                 okButtonProps: { danger: true },
                 onOk: async () => {
-                  await clearHistory();
-                  message.success('Activity cleared');
+                  try {
+                    await removeTasks(uid, 'all');
+                    void logEvent('history', 'cleared', `Cleared all activity (${taskCount} task${taskCount === 1 ? '' : 's'})`, { tasks: taskCount });
+                    message.success('Activity cleared');
+                  } catch {
+                    message.error('Couldn’t clear it everywhere. Try again.');
+                  }
                 },
               })
             }
           >
-            Clear
+            Clear all
           </Button>
         </SettingRow>
+        )}
       </Section>
     </>
   );

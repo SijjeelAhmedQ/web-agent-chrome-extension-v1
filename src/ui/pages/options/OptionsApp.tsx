@@ -1,9 +1,12 @@
 import { Drawer, Segmented, Tooltip } from 'antd';
-import { Globe,
+import {
+  Globe,
   Activity,
   Blocks,
   Bot,
   Cpu,
+  KeySquare,
+  LayoutDashboard,
   Lock,
   Menu,
   Mic,
@@ -11,6 +14,7 @@ import { Globe,
   Moon,
   Palette,
   PenLine,
+  ScrollText,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
@@ -21,10 +25,11 @@ import { Globe,
   Wallet,
   Wrench,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactElement } from 'react';
 import { HashRouter, NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { RestoreBanner } from './RestoreBanner';
 import type { ThemeMode } from '@/shared/types/config';
+import { homePage, type Permission } from '@/shared/permissions';
 import { useAppDispatch, useAppSelector } from '@/store';
 import { configActions } from '@/store/configSlice';
 import { BrandMark } from '../../components/Brand';
@@ -42,47 +47,72 @@ import { ToolsPage } from './ToolsPage';
 import { VoicePage } from './VoicePage';
 import { AccountPage, AdminPage } from './AccountPages';
 import { BrandingPage } from './BrandingPage';
-import { useAccount } from '../../hooks/useAccount';
+import { AccessPage } from './AccessPage';
+import { AuditPage, OverviewPage } from './OverviewPage';
+import { useAccount, useCan } from '../../hooks/useAccount';
 
-const NAV = [
+/** A menu item, and the right that shows it (null: everyone — the Account page). */
+interface NavItem {
+  to: string;
+  label: string;
+  icon: typeof Bot;
+  perm: Permission | null;
+}
+
+const NAV: { group: string; items: NavItem[] }[] = [
   {
     group: 'Extension base',
     items: [
-      { to: '/agents', label: 'Agents', icon: Bot },
-      { to: '/skills', label: 'Skills', icon: Sparkles },
-      { to: '/tools', label: 'Tools', icon: Wrench },
-      { to: '/models', label: 'Models', icon: Cpu },
-      { to: '/voice', label: 'Voice', icon: Mic },
+      { to: '/agents', label: 'Agents', icon: Bot, perm: 'page.agents' },
+      { to: '/skills', label: 'Skills', icon: Sparkles, perm: 'page.skills' },
+      { to: '/tools', label: 'Tools', icon: Wrench, perm: 'page.tools' },
+      { to: '/models', label: 'Models', icon: Cpu, perm: 'page.models' },
+      { to: '/voice', label: 'Voice', icon: Mic, perm: 'page.voice' },
     ],
   },
-  { group: 'Site base', items: [{ to: '/sites', label: 'Sites', icon: Globe }] },
+  { group: 'Site base', items: [{ to: '/sites', label: 'Sites', icon: Globe, perm: 'page.sites' }] },
   {
     group: 'Preferences',
     items: [
-      { to: '/general', label: 'General', icon: SlidersHorizontal },
-      { to: '/appearance', label: 'Appearance', icon: Palette },
-      { to: '/behavior', label: 'Agent behavior', icon: Blocks },
-      { to: '/permissions', label: 'Permissions', icon: ShieldCheck },
-      { to: '/privacy', label: 'Privacy', icon: Lock },
-      { to: '/advanced', label: 'Advanced', icon: Terminal },
+      { to: '/general', label: 'General', icon: SlidersHorizontal, perm: 'page.preferences' },
+      { to: '/appearance', label: 'Appearance', icon: Palette, perm: 'page.preferences' },
+      { to: '/behavior', label: 'Agent behavior', icon: Blocks, perm: 'page.preferences' },
+      { to: '/permissions', label: 'Permissions', icon: ShieldCheck, perm: 'page.preferences' },
+      { to: '/privacy', label: 'Privacy', icon: Lock, perm: 'page.preferences' },
+      { to: '/advanced', label: 'Advanced', icon: Terminal, perm: 'page.preferences' },
     ],
   },
   {
     group: 'History',
     items: [
-      { to: '/activity', label: 'Activity', icon: Activity },
-      { to: '/cost', label: 'Cost', icon: Wallet },
+      { to: '/activity', label: 'Activity', icon: Activity, perm: 'page.activity' },
+      { to: '/cost', label: 'Cost', icon: Wallet, perm: 'page.cost' },
     ],
   },
   {
     group: 'Account',
     items: [
-      { to: '/account', label: 'Account', icon: UserRound },
-      { to: '/admin', label: 'Users', icon: Users, admin: true },
-      { to: '/branding', label: 'Branding', icon: PenLine, superAdmin: true },
+      { to: '/account', label: 'Account', icon: UserRound, perm: null },
+      { to: '/admin', label: 'Users', icon: Users, perm: 'page.users' },
+    ],
+  },
+  {
+    group: 'Super Admin',
+    items: [
+      { to: '/overview', label: 'Overview', icon: LayoutDashboard, perm: 'audit.view' },
+      { to: '/audit', label: 'Audit log', icon: ScrollText, perm: 'audit.view' },
+      { to: '/access', label: 'Access rights', icon: KeySquare, perm: 'access.manage' },
+      { to: '/branding', label: 'Branding', icon: PenLine, perm: 'branding.edit' },
     ],
   },
 ];
+
+/** May the signed-in user open this menu item? Users: an admin with the right. */
+function useMayOpen(): (perm: Permission | null, to?: string) => boolean {
+  const account = useAccount();
+  const can = useCan();
+  return (perm, to) => perm === null || (can(perm) && (to !== '/admin' || !!account?.admin));
+}
 
 function ThemeSwitch() {
   const theme = useAppSelector((s) => s.config.config.settings.theme);
@@ -104,11 +134,9 @@ function ThemeSwitch() {
 function NavList({ compact, onNavigate }: { compact: boolean; onNavigate?: () => void }) {
   const hydrated = useAppSelector((s) => s.config.hydrated);
   const providers = useAppSelector((s) => s.config.config.providers.length);
-  // Users (the admin page) only for an admin; Branding only for a Super Admin.
-  const account = useAccount();
-  const admin = account?.admin ?? false;
-  const superAdmin = account?.superAdmin ?? false;
-  const nav = NAV.map((g) => ({ ...g, items: g.items.filter((i) => (!('admin' in i && i.admin) || admin) && (!('superAdmin' in i && i.superAdmin) || superAdmin)) }));
+  // Only the pages the user's role may see: the rest are not in the menu at all.
+  const mayOpen = useMayOpen();
+  const nav = NAV.map((g) => ({ ...g, items: g.items.filter((i) => mayOpen(i.perm, i.to)) })).filter((g) => g.items.length);
   return (
     <nav className="sidebar-nav">
       {nav.map((g) => (
@@ -162,6 +190,11 @@ function Shell() {
   const [menuOpen, setMenuOpen] = useState(false);
   const { pathname } = useLocation();
   useEffect(() => setMenuOpen(false), [pathname]);
+  const can = useCan();
+  const mayOpen = useMayOpen();
+  const home = homePage(can, providers > 0);
+  // A page the role may not see is not reachable by its address either: it goes to the first page they may see.
+  const guard = (perm: Permission | null, page: ReactElement, to?: string) => (mayOpen(perm, to) ? page : <Navigate to={home} replace />);
 
   const brand = (
     <div className="sidebar-brand">
@@ -204,29 +237,32 @@ function Shell() {
           <div className="content-inner">
             <RestoreBanner />
             <Routes>
-              <Route path="/" element={<Navigate to={providers ? '/agents' : '/models'} replace />} />
-              <Route path="/agents" element={<AgentsPage />} />
-              <Route path="/skills" element={<SkillsPage />} />
-              <Route path="/tools" element={<ToolsPage />} />
-              <Route path="/models" element={<ModelsPage />} />
-              <Route path="/voice" element={<VoicePage />} />
-              <Route path="/sites" element={<SitesPage />} />
-              <Route path="/sites/:siteId" element={<SiteDetailPage />} />
+              <Route path="/" element={<Navigate to={home} replace />} />
+              <Route path="/agents" element={guard('page.agents', <AgentsPage />)} />
+              <Route path="/skills" element={guard('page.skills', <SkillsPage />)} />
+              <Route path="/tools" element={guard('page.tools', <ToolsPage />)} />
+              <Route path="/models" element={guard('page.models', <ModelsPage />)} />
+              <Route path="/voice" element={guard('page.voice', <VoicePage />)} />
+              <Route path="/sites" element={guard('page.sites', <SitesPage />)} />
+              <Route path="/sites/:siteId" element={guard('page.sites', <SiteDetailPage />)} />
               {/* Knowledge bases are part of Sites now (one place for a site and what the agent knows of it). */}
               <Route path="/knowledge" element={<Navigate to="/sites" replace />} />
-              <Route path="/knowledge/:baseId" element={<KnowledgeBaseDetailPage />} />
-              <Route path="/general" element={<GeneralPage />} />
-              <Route path="/appearance" element={<AppearancePage />} />
-              <Route path="/behavior" element={<BehaviorPage />} />
-              <Route path="/permissions" element={<PermissionsPage />} />
-              <Route path="/privacy" element={<PrivacyPage />} />
-              <Route path="/advanced" element={<AdvancedPage />} />
-              <Route path="/activity" element={<ActivityPage />} />
-              <Route path="/cost" element={<CostPage />} />
+              <Route path="/knowledge/:baseId" element={guard('page.sites', <KnowledgeBaseDetailPage />)} />
+              <Route path="/general" element={guard('page.preferences', <GeneralPage />)} />
+              <Route path="/appearance" element={guard('page.preferences', <AppearancePage />)} />
+              <Route path="/behavior" element={guard('page.preferences', <BehaviorPage />)} />
+              <Route path="/permissions" element={guard('page.preferences', <PermissionsPage />)} />
+              <Route path="/privacy" element={guard('page.preferences', <PrivacyPage />)} />
+              <Route path="/advanced" element={guard('page.preferences', <AdvancedPage />)} />
+              <Route path="/activity" element={guard('page.activity', <ActivityPage />)} />
+              <Route path="/cost" element={guard('page.cost', <CostPage />)} />
               <Route path="/account" element={<AccountPage />} />
-              <Route path="/admin" element={<AdminPage />} />
-              <Route path="/branding" element={<BrandingPage />} />
-              <Route path="*" element={<Navigate to="/agents" replace />} />
+              <Route path="/admin" element={guard('page.users', <AdminPage />, '/admin')} />
+              <Route path="/overview" element={guard('audit.view', <OverviewPage />)} />
+              <Route path="/audit" element={guard('audit.view', <AuditPage />)} />
+              <Route path="/access" element={guard('access.manage', <AccessPage />)} />
+              <Route path="/branding" element={guard('branding.edit', <BrandingPage />)} />
+              <Route path="*" element={<Navigate to={home} replace />} />
             </Routes>
           </div>
         )}

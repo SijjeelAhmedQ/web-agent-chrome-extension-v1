@@ -17,7 +17,7 @@ import { NamedIcon } from '../../components/icons';
 import { AvatarStack, EmptyBlock, FieldLabel, PageHeader, Section } from './parts';
 import { SkillEditor } from './SkillsPage';
 import { CustomToolEditor } from './ToolsPage';
-import { useAccount } from '../../hooks/useAccount';
+import { useAccount, useCan } from '../../hooks/useAccount';
 import { ModelPicker } from '../../components/ModelPicker';
 import { useActionModels } from '../../hooks/useModelList';
 import { FitList, SectionGroup } from './layout';
@@ -66,6 +66,7 @@ function SiteMark({ site, size = 34 }: { site: Pick<SiteProfile, 'color' | 'name
  */
 function KnowledgeWithoutSite() {
   const { sites, knowledgeBases } = useAppSelector((s) => s.config.config);
+  const canEdit = useCan()('sites.edit');
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
   const alone = (knowledgeBases ?? []).filter((kb) => !sites.some((s) => s.sites.some((h) => kb.sites.some((k) => k.toLowerCase() === h.toLowerCase()))));
@@ -84,9 +85,11 @@ function KnowledgeWithoutSite() {
             </span>
             <span className="list-side" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
               <span className="pill">{kb.entries.length} entries</span>
-              <Button size="small" onClick={() => dispatch(configActions.adoptKnowledgeBase(kb.id))} disabled={!kb.sites.length}>
-                Make it a site
-              </Button>
+              {canEdit && (
+                <Button size="small" onClick={() => dispatch(configActions.adoptKnowledgeBase(kb.id))} disabled={!kb.sites.length}>
+                  Make it a site
+                </Button>
+              )}
             </span>
           </div>
         ))}
@@ -145,6 +148,8 @@ export function SitesPage() {
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
   const [creating, setCreating] = useState<{ template?: SiteTemplate } | null>(null);
+  // Without the right: the sites are shown, but none can be made, imported or switched on or off.
+  const canEdit = useCan()('sites.edit');
 
   return (
     <>
@@ -152,6 +157,7 @@ export function SitesPage() {
         title="Sites"
         description="Each website the agent works on: its knowledge (learned with Learn this site in the side panel, or written by hand), and the agent, skills, tools and model it uses there. It switches on by itself when the agent’s tab is on that site."
         actions={
+          canEdit && (
           <>
             <ImportKnowledgeButton />
             <Dropdown
@@ -169,6 +175,7 @@ export function SitesPage() {
               New site
             </Button>
           </>
+          )
         }
       />
 
@@ -176,11 +183,13 @@ export function SitesPage() {
         <EmptyBlock
           icon={<Globe size={22} />}
           title="No sites yet"
-          text="Add a website and teach the agent how it works — its menus, pages and the steps for your common tasks."
+          text={canEdit ? 'Add a website and teach the agent how it works — its menus, pages and the steps for your common tasks.' : 'You have no sites yet.'}
           action={
-            <Button type="primary" onClick={() => setCreating({})}>
-              Add a site
-            </Button>
+            canEdit && (
+              <Button type="primary" onClick={() => setCreating({})}>
+                Add a site
+              </Button>
+            )
           }
         />
       ) : (
@@ -208,6 +217,7 @@ export function SitesPage() {
                 {!site.sites.length && <span className="pill warning">Needs an address</span>}
                 <Switch
                   size="small"
+                  disabled={!canEdit}
                   checked={site.enabled}
                   onChange={(v) => {
                     // One switch: the site and its knowledge base go on and off together.
@@ -300,6 +310,8 @@ export function SiteDetailPage() {
   const { modal } = App.useApp();
   const [tab, setTab] = useState('knowledge');
   const knowledgeBases = useAppSelector((s) => s.config.config.knowledgeBases);
+  // Without the right: the knowledge and the preview only — not its agents, skills, tools, model or settings.
+  const canEdit = useCan()('sites.edit');
 
   if (!site) {
     return (
@@ -326,6 +338,7 @@ export function SiteDetailPage() {
             <p className="mono">{site.sites.length ? site.sites.join(', ') : 'No address yet'}</p>
           </div>
         </div>
+        {canEdit && (
         <div className="page-head-actions">
           <label className="row-gap align-center small">
             <Switch checked={site.enabled} onChange={(v) => update({ enabled: v })} aria-label="Use this site setup" />
@@ -351,6 +364,7 @@ export function SiteDetailPage() {
             Delete
           </Button>
         </div>
+        )}
       </header>
       {!site.sites.length && <div className="inline-note warning">Add the site’s address under Settings — until then this setup is never used.</div>}
 
@@ -360,11 +374,15 @@ export function SiteDetailPage() {
         onChange={setTab}
         items={[
           { key: 'knowledge', label: `Knowledge (${learnedFor(knowledgeBases, site)?.entries.length ?? site.knowledge.length})`, children: <KnowledgeTab site={site} /> },
-          { key: 'agents', label: `Agents (${site.agentIds.length})`, children: <AgentsTab site={site} /> },
-          { key: 'skills', label: `Skills (${site.skillIds.length})`, children: <SkillsTab site={site} /> },
-          { key: 'tools', label: 'Tools', children: <ToolsTab site={site} /> },
-          { key: 'model', label: 'Model', children: <ModelTab site={site} update={update} /> },
-          { key: 'settings', label: 'Settings', children: <SettingsTab site={site} update={update} /> },
+          ...(canEdit
+            ? [
+                { key: 'agents', label: `Agents (${site.agentIds.length})`, children: <AgentsTab site={site} /> },
+                { key: 'skills', label: `Skills (${site.skillIds.length})`, children: <SkillsTab site={site} /> },
+                { key: 'tools', label: 'Tools', children: <ToolsTab site={site} /> },
+                { key: 'model', label: 'Model', children: <ModelTab site={site} update={update} /> },
+                { key: 'settings', label: 'Settings', children: <SettingsTab site={site} update={update} /> },
+              ]
+            : []),
           { key: 'preview', label: 'Preview', children: <PreviewTab site={site} /> },
         ]}
       />
@@ -382,6 +400,8 @@ function KnowledgeTab({ site }: { site: SiteProfile }) {
   const kinds = Object.keys(KNOWLEDGE_KINDS) as KnowledgeKind[];
   const navigate = useNavigate();
   const learned = learnedFor(useAppSelector((s) => s.config.config.knowledgeBases), site);
+  // Without the right: the entries are shown, but none can be added, changed or deleted.
+  const canEdit = useCan()('knowledge.edit');
   // All of a site's knowledge is in its knowledge base — learned by crawling and written by hand, one list. A site
   // with none yet gets one with its first entry. (A site with no address keeps its entries until it has one.)
   const entries = learned ? learned.entries : site.knowledge;
@@ -417,7 +437,7 @@ function KnowledgeTab({ site }: { site: SiteProfile }) {
             {!learned.enabled && ' Switched off: the agent doesn’t use it.'}
           </span>
           <span className="kb-summary-actions">
-            <KnowledgeCleanupButton kb={learned} />
+            {canEdit && <KnowledgeCleanupButton kb={learned} />}
             <Button size="small" icon={<BookOpen size={13} />} onClick={() => navigate(`/knowledge/${learned.id}`)}>
               Pages and export
             </Button>
@@ -431,6 +451,7 @@ function KnowledgeTab({ site }: { site: SiteProfile }) {
           options={[{ value: 'all', label: 'All' }, ...kinds.map((k) => ({ value: k, label: KNOWLEDGE_KINDS[k].label }))]}
         />
         <span className="spacer" />
+        {canEdit && (
         <Dropdown
           trigger={['click']}
           menu={{
@@ -445,15 +466,16 @@ function KnowledgeTab({ site }: { site: SiteProfile }) {
             Add knowledge <ChevronDown size={14} />
           </Button>
         </Dropdown>
+        )}
       </div>
 
       {shown.length === 0 ? (
         <EmptyBlock
           icon={<BookOpen size={22} />}
           title={filter === 'all' ? 'Nothing taught yet' : `No ${KNOWLEDGE_KINDS[filter].label.toLowerCase()} entries`}
-          text="Write down how this site works — especially anything the agent got wrong. Workflows (an example request with its steps) help most."
+          text={canEdit ? 'Write down how this site works — especially anything the agent got wrong. Workflows (an example request with its steps) help most.' : 'Nothing has been learned for this site yet.'}
           action={
-            <Button type="primary" onClick={() => setEditing({ entry: newEntry(filter === 'all' ? 'workflow' : filter), isNew: true })}>
+            canEdit && <Button type="primary" onClick={() => setEditing({ entry: newEntry(filter === 'all' ? 'workflow' : filter), isNew: true })}>
               Add {filter === 'all' ? 'a workflow' : KNOWLEDGE_KINDS[filter].label.toLowerCase()}
             </Button>
           }
@@ -463,7 +485,7 @@ function KnowledgeTab({ site }: { site: SiteProfile }) {
           {shown.map((k) => {
             const Icon = KIND_ICON[k.kind];
             return (
-              <div key={k.id} className={`list-row ${k.enabled ? '' : 'is-off'}`} role="button" tabIndex={0} onClick={() => setEditing({ entry: k, isNew: false })} onKeyDown={(e) => e.key === 'Enter' && setEditing({ entry: k, isNew: false })}>
+              <div key={k.id} className={`list-row ${k.enabled ? '' : 'is-off'}${canEdit ? '' : ' is-readonly'}`} role={canEdit ? 'button' : undefined} tabIndex={canEdit ? 0 : undefined} onClick={() => canEdit && setEditing({ entry: k, isNew: false })} onKeyDown={(e) => canEdit && e.key === 'Enter' && setEditing({ entry: k, isNew: false })}>
                 <span className="list-icon">
                   <Icon size={16} />
                 </span>
@@ -476,7 +498,7 @@ function KnowledgeTab({ site }: { site: SiteProfile }) {
                   {k.source === 'md' && <span className="pill">From a file</span>}
                   {k.source === 'task' && <span className="pill" title="Learned when you corrected the agent and the next try worked">From a task</span>}
                   <span className="pill">{KNOWLEDGE_KINDS[k.kind].label}</span>
-                  <Switch size="small" checked={k.enabled} onChange={(v) => saveEntry({ ...k, enabled: v })} aria-label={`${k.title} ${k.enabled ? 'on' : 'off'}`} />
+                  <Switch size="small" disabled={!canEdit} checked={k.enabled} onChange={(v) => saveEntry({ ...k, enabled: v })} aria-label={`${k.title} ${k.enabled ? 'on' : 'off'}`} />
                 </span>
               </div>
             );

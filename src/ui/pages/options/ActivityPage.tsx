@@ -1,7 +1,8 @@
-import { App, Button, Input, Segmented } from 'antd';
+import { App, Button, Input, Popconfirm, Segmented } from 'antd';
 import { Download, History, Search, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { deleteTask } from '@/shared/storage/historyStore';
+import { removeTasks } from '@/shared/firebase/sync';
+import { logEvent } from '@/shared/firebase/audit';
 import type { TaskRecord } from '@/shared/types/history';
 import { formatDuration } from '@/shared/utils';
 import { costPerSuccess, formatCost } from '@/shared/utils/cost';
@@ -12,6 +13,7 @@ import { Markdown } from '../../components/Markdown';
 import { TaskRow, TaskStatusIcon } from '../../components/TaskList';
 import { EmptyBlock, PageHeader } from './parts';
 import { FitList } from './layout';
+import { useAccount, useCan } from '../../hooks/useAccount';
 
 type Filter = 'all' | 'running' | 'done' | 'failed' | 'cancelled';
 
@@ -32,6 +34,23 @@ export function ActivityPage() {
   const [filter, setFilter] = useState<Filter>('all');
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const uid = useAccount()?.account.uid;
+  const can = useCan();
+  const [clearing, setClearing] = useState(false);
+  const clearAll = async () => {
+    setClearing(true);
+    try {
+      const n = tasks.filter((t) => t.status !== 'running').length;
+      await removeTasks(uid, 'all');
+      setSelectedId(null);
+      void logEvent('history', 'cleared', `Cleared all activity (${n} task${n === 1 ? '' : 's'})`, { tasks: n });
+      message.success('Activity cleared');
+    } catch {
+      message.error('Couldn’t clear it everywhere. Try again.');
+    } finally {
+      setClearing(false);
+    }
+  };
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -54,10 +73,27 @@ export function ActivityPage() {
         description={saveHistory ? 'Everything your agents have done, newest first.' : 'Saving activity is off — turn it on in Privacy to keep a record of tasks.'}
         actions={
           tasks.length > 0 && (
-            // What each task cost in tokens (the tasks shown — search or filter first), to compare before and after a change.
-            <Button icon={<Download size={15} />} onClick={() => exportTokens(visible)} disabled={!visible.length}>
-              Export token report
-            </Button>
+            <span className="admin-actions">
+              {can('activity.export') && (
+                // What each task cost in tokens (the tasks shown — search or filter first), to compare before and after a change.
+                <Button icon={<Download size={15} />} onClick={() => exportTokens(visible)} disabled={!visible.length}>
+                  Export token report
+                </Button>
+              )}
+              {can('activity.clear') && (
+                <Popconfirm
+                  title="Clear all activity?"
+                  description="Every task and chat is removed, here and on your other browsers. It can’t be undone."
+                  okText="Clear all"
+                  okButtonProps={{ danger: true }}
+                  onConfirm={clearAll}
+                >
+                  <Button danger icon={<Trash2 size={15} />} loading={clearing}>
+                    Clear all
+                  </Button>
+                </Popconfirm>
+              )}
+            </span>
           )
         }
       />
@@ -128,20 +164,24 @@ export function ActivityPage() {
                 )}
                 {selected.error && selected.status !== 'done' && <div className="notice quiet">{selected.error}</div>}
                 {developerMode && selected.errorDetail && <pre className="step-detail mono">{selected.errorDetail}</pre>}
-                <div className="detail-actions">
-                  <Button
-                    type="text"
-                    danger
-                    icon={<Trash2 size={14} />}
-                    onClick={async () => {
-                      await deleteTask(selected.id);
-                      setSelectedId(null);
-                      message.success('Task removed');
-                    }}
-                  >
-                    Remove
-                  </Button>
-                </div>
+                {can('activity.clear') && selected.status !== 'running' && (
+                  <div className="detail-actions">
+                    <Button
+                      type="text"
+                      danger
+                      icon={<Trash2 size={14} />}
+                      onClick={async () => {
+                        const task = selected;
+                        await removeTasks(uid, [task.id]).catch(() => undefined);
+                        setSelectedId(null);
+                        void logEvent('history', 'removed', `Removed a task: ${task.request}`, { request: task.request });
+                        message.success('Task removed');
+                      }}
+                    >
+                      Remove
+                    </Button>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="muted pad">Select a task to see its steps.</div>

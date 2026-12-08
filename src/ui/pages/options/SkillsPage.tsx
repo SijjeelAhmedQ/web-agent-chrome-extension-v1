@@ -8,6 +8,7 @@ import { configActions } from '@/store/configSlice';
 import { AgentAvatar } from '../../components/Brand';
 import { AvatarStack, EmptyBlock, FieldLabel, PageHeader } from './parts';
 import { FitList, useFitMode } from './layout';
+import { useCan } from '../../hooks/useAccount';
 
 const blank = (): SkillConfig => {
   const now = Date.now();
@@ -19,6 +20,8 @@ export function SkillsPage() {
   const dispatch = useAppDispatch();
   const { modal, message } = App.useApp();
   const [editing, setEditing] = useState<{ skill: SkillConfig; isNew: boolean } | null>(null);
+  // Without the right: the skills are shown, but none can be made, changed or deleted.
+  const canEdit = useCan()('skills.edit');
 
   return (
     <>
@@ -26,9 +29,11 @@ export function SkillsPage() {
         title="Skills"
         description="Reusable know-how you can give to agents — how to fill your forms, how to work with a particular app, how you like answers."
         actions={
-          <Button type="primary" icon={<Plus size={16} />} onClick={() => setEditing({ skill: blank(), isNew: true })}>
-            New skill
-          </Button>
+          canEdit && (
+            <Button type="primary" icon={<Plus size={16} />} onClick={() => setEditing({ skill: blank(), isNew: true })}>
+              New skill
+            </Button>
+          )
         }
       />
 
@@ -36,11 +41,13 @@ export function SkillsPage() {
         <EmptyBlock
           icon={<Sparkles size={22} />}
           title="No skills yet"
-          text="Write instructions once and reuse them across agents."
+          text={canEdit ? 'Write instructions once and reuse them across agents.' : 'You have no skills.'}
           action={
-            <Button type="primary" onClick={() => setEditing({ skill: blank(), isNew: true })}>
-              Create a skill
-            </Button>
+            canEdit && (
+              <Button type="primary" onClick={() => setEditing({ skill: blank(), isNew: true })}>
+                Create a skill
+              </Button>
+            )
           }
         />
       ) : (
@@ -48,7 +55,7 @@ export function SkillsPage() {
           {skills.map((s) => {
             const users = agents.filter((a) => a.skillIds.includes(s.id));
             return (
-              <button key={s.id} type="button" className="list-row" onClick={() => setEditing({ skill: s, isNew: false })}>
+              <button key={s.id} type="button" className={`list-row${canEdit ? '' : ' is-readonly'}`} tabIndex={canEdit ? undefined : -1} onClick={() => canEdit && setEditing({ skill: s, isNew: false })}>
                 <span className="list-icon">
                   <Sparkles size={16} />
                 </span>

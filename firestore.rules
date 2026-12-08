@@ -14,6 +14,9 @@ rules_version = '2';
 // - shared/tools: the one tool list everyone uses (each user can still switch a tool off for themselves, in their own
 //   data); only a Super Admin changes it. shared/branding: the extension's name; anyone reads it (the sign-in screen
 //   shows it), only a Super Admin changes it.
+// - shared/permissions: what an Admin and a Controller may do (Super Admin writes, members read); an Admin manages
+//   users only with "users.manage". audit/{uid}/events: the audit log (a user adds to their own; only a Super Admin
+//   reads or deletes); stats/{uid}: what each user has, for the Super Admin's Overview; shared/audit: days kept.
 // - Everything else: closed to everyone.
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -33,9 +36,24 @@ service cloud.firestore {
     function isSuper() {
       return signedIn() && (isRootEmail(request.auth.token.email) || roleOf(request.auth.uid) == 'superadmin');
     }
-    // Manages users: an Admin or a Super Admin.
+    // An Admin or a Super Admin (sees the users they may see).
     function isAdmin() {
       return signedIn() && (isSuper() || exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+    // May an Admin do this? The Super Admin sets it (shared/permissions); before they ever did, the old defaults:
+    // an Admin manages users.
+    function adminMay(right) {
+      let p = /databases/$(database)/documents/shared/permissions;
+      return !exists(p) || right in get(p).data.get('admin', []);
+    }
+    // Adds and changes users: a Super Admin, or an Admin with the right to.
+    function managesUsers() {
+      return isSuper() || (isAdmin() && adminMay('users.manage'));
+    }
+    // A member who is not switched off.
+    function active() {
+      return signedIn() && exists(/databases/$(database)/documents/profiles/$(request.auth.uid))
+        && get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.get('disabled', false) != true;
     }
     function isRootUser(uid) {
       return exists(/databases/$(database)/documents/profiles/$(uid))
@@ -54,7 +72,7 @@ service cloud.firestore {
     // May the one asking change this user (role, names, switched off)? Never themselves, never ROOT; a Super Admin
     // anyone else; an Admin only those they added.
     function canManage(uid) {
-      return request.auth.uid != uid && !isRootUser(uid) && canSee(uid);
+      return request.auth.uid != uid && !isRootUser(uid) && canSee(uid) && managesUsers();
     }
     function invited() {
       return request.auth != null && (isRootEmail(request.auth.token.email)
@@ -116,8 +134,8 @@ service cloud.firestore {
     match /invites/{email} {
       allow get: if isSuper() || (isAdmin() && resource.data.get('by', '') == request.auth.uid);
       allow list: if isSuper();
-      allow create: if isAdmin() && request.resource.data.by == request.auth.uid;
-      allow update, delete: if isSuper() || (isAdmin() && resource.data.get('by', '') == request.auth.uid);
+      allow create: if managesUsers() && request.resource.data.by == request.auth.uid;
+      allow update, delete: if isSuper() || (managesUsers() && resource.data.get('by', '') == request.auth.uid);
     }
 
     match /admins/{uid} {
@@ -136,6 +154,36 @@ service cloud.firestore {
     match /shared/branding {
       allow read: if true;
       allow write: if isSuper();
+    }
+    // What an Admin and a Controller may do: every member reads it, only a Super Admin changes it.
+    match /shared/permissions {
+      allow read: if active();
+      allow write: if isSuper()
+        && request.resource.data.keys().hasOnly(['admin', 'controller', 'by', 'at'])
+        && request.resource.data.admin is list && request.resource.data.controller is list;
+    }
+    // How many days the audit log is kept.
+    match /shared/audit {
+      allow read, write: if isSuper();
+    }
+
+    // The audit log: a member adds to their own (server time, a short summary) and never changes or deletes it — an
+    // event already there can't be written again. Only a Super Admin reads or deletes.
+    match /audit/{uid}/events/{id} {
+      allow create: if active() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['type', 'action', 'summary', 'data', 'at', 'v', 'page'])
+        && request.resource.data.at == request.time
+        && request.resource.data.type is string && request.resource.data.type.size() <= 20
+        && request.resource.data.action is string && request.resource.data.action.size() <= 40
+        && request.resource.data.summary is string && request.resource.data.summary.size() <= 400
+        && request.resource.data.data is map && request.resource.data.data.size() <= 20;
+      allow read, delete: if isSuper();
+      allow update: if false;
+    }
+    // What each user has now (counts and names), for the Overview: the user writes their own, a Super Admin reads.
+    match /stats/{uid} {
+      allow write: if active() && request.auth.uid == uid;
+      allow read: if isSuper();
     }
 
     match /{document=**} {

@@ -13,6 +13,7 @@ import { AgentAvatar } from '../../components/Brand';
 import { AgentEditor } from './AgentEditor';
 import { PageHeader } from './parts';
 import { FitList } from './layout';
+import { useCan } from '../../hooks/useAccount';
 
 const POLICY_LABEL = { smart: 'Asks before important actions', always: 'Asks before every action', never: 'Acts without asking' } as const;
 
@@ -22,6 +23,8 @@ export function AgentsPage() {
   const { modal, message } = App.useApp();
   const [editing, setEditing] = useState<AgentConfig | null>(null);
   const [isNew, setIsNew] = useState(false);
+  // Without the right: the agents are shown, but none can be made, changed, copied or deleted.
+  const canEdit = useCan()('agents.edit');
 
   const create = () => {
     const now = Date.now();
@@ -66,6 +69,7 @@ export function AgentsPage() {
         title="Agents"
         description="Each agent has its own instructions, model, tools and skills. Pick one from the side panel."
         actions={
+          canEdit && (
           <Dropdown
             trigger={['click']}
             placement="bottomRight"
@@ -92,6 +96,7 @@ export function AgentsPage() {
               New agent <ChevronDown size={14} />
             </Button>
           </Dropdown>
+          )
         }
       />
 
@@ -102,22 +107,23 @@ export function AgentsPage() {
           return (
             <div
               key={a.id}
-              className="agent-card"
+              className={`agent-card${canEdit ? '' : ' is-readonly'}`}
               style={{ ['--agent' as string]: a.avatar.color }}
-              role="button"
-              tabIndex={0}
+              role={canEdit ? 'button' : undefined}
+              tabIndex={canEdit ? 0 : undefined}
               onClick={() => {
+                if (!canEdit) return;
                 setIsNew(false);
                 setEditing(a);
               }}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
+                if (canEdit && (e.key === 'Enter' || e.key === ' ')) {
                   e.preventDefault();
                   setIsNew(false);
                   setEditing(a);
                 }
               }}
-              aria-label={`Edit ${a.name}`}
+              aria-label={canEdit ? `Edit ${a.name}` : a.name}
             >
               <div className="agent-card-top">
                 <AgentAvatar avatar={a.avatar} size={40} />
@@ -130,9 +136,13 @@ export function AgentsPage() {
                     menu={{
                       items: [
                         { key: 'default', icon: <Star size={14} />, label: 'Make default', disabled: settings.defaultAgentId === a.id },
-                        { key: 'duplicate', icon: <Copy size={14} />, label: 'Duplicate' },
-                        { type: 'divider' },
-                        { key: 'delete', icon: <Trash2 size={14} />, label: 'Delete', danger: true, disabled: agents.length <= 1 },
+                        ...(canEdit
+                          ? [
+                              { key: 'duplicate', icon: <Copy size={14} />, label: 'Duplicate' },
+                              { type: 'divider' as const },
+                              { key: 'delete', icon: <Trash2 size={14} />, label: 'Delete', danger: true, disabled: agents.length <= 1 },
+                            ]
+                          : []),
                       ],
                       onClick: ({ key }) => {
                         if (key === 'default') dispatch(configActions.updateSettings({ defaultAgentId: a.id }));
@@ -213,6 +223,7 @@ export function AgentsPage() {
           </div>
           <div className="agent-card-foot">Asks before deleting, saving, sending or paying</div>
         </div>
+        {canEdit && (
         <button key="add" type="button" className="agent-card add" onClick={create}>
           <span className="add-icon">
             <Plus size={18} />
@@ -220,6 +231,7 @@ export function AgentsPage() {
           <span>Create an agent</span>
           <span className="muted small">For a site, a workflow or a team</span>
         </button>
+        )}
       </FitList>
 
       <AgentEditor

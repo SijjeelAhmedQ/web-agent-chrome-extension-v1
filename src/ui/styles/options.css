@@ -504,6 +504,28 @@ body {
   background: var(--hover);
 }
 
+/* Shown, but the role may not change it (Access rights). */
+.list-row.is-readonly,
+.agent-card.is-readonly {
+  cursor: default;
+}
+
+.list-row.is-readonly:hover {
+  background: none;
+}
+
+.provider-main.is-readonly {
+  cursor: default;
+}
+
+.provider-main.is-readonly:hover .list-title {
+  color: inherit;
+}
+
+html .agent-card.is-readonly:hover {
+  transform: none;
+}
+
 .list-row + .list-row,
 .tool-row + .tool-row,
 .provider-row + .provider-row {

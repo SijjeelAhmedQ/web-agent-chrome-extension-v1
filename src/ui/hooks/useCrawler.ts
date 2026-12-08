@@ -10,6 +10,7 @@ import type { CrawlerSettings, KnowledgeBase } from '@/shared/types/config';
 import { matchesSite } from '@/shared/utils';
 import { useAppDispatch, type AppStore } from '@/store';
 import { configActions } from '@/store/configSlice';
+import { logEvent } from '@/shared/firebase/audit';
 import type { ActiveTab } from './useActiveTab';
 
 /** The gathered knowledge base of this host, on or off. */
@@ -145,6 +146,8 @@ export function useCrawler(tab: ActiveTab) {
       baseRef.current = { kb: old ?? freshBase(address, run.snapshot.id), existed: !!old };
       runRef.current = run;
       setState(run.snapshot);
+      const settings = { ...crawlerSettings(config.settings), ...overrides };
+      void logEvent('crawl', 'started', `Started learning ${run.snapshot.host || address}${mode === 'replace' ? ' (starting fresh)' : ''}`, { site: run.snapshot.host || address, mode, pageLimit: settings.pageLimit, spendLimit: settings.spendLimit, hadEntries: old?.entries.length ?? 0 });
       await run.start();
     },
     [store, tab.id, tab.url, tab.windowId, watch],

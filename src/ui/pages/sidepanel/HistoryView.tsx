@@ -1,5 +1,5 @@
-import { Button, Segmented } from 'antd';
-import { ArrowLeft, ExternalLink, History } from 'lucide-react';
+import { App, Button, Popconfirm, Segmented } from 'antd';
+import { ArrowLeft, ExternalLink, History, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { TaskRecord } from '@/shared/types/history';
 import { formatRelative } from '@/shared/utils';
@@ -9,6 +9,9 @@ import { IconButton } from '../../components/IconButton';
 import { Markdown } from '../../components/Markdown';
 import { TaskList, TaskStatusIcon } from '../../components/TaskList';
 import { openConfiguration } from '../../utils/navigation';
+import { removeTasks } from '@/shared/firebase/sync';
+import { logEvent } from '@/shared/firebase/audit';
+import { useAccount, useCan } from '../../hooks/useAccount';
 
 type Filter = 'all' | 'done' | 'failed' | 'cancelled';
 
@@ -29,6 +32,19 @@ export function HistoryView({
   const developer = useAppSelector((s) => s.config.config.settings.developerMode);
   const [filter, setFilter] = useState<Filter>('all');
   const [selected, setSelected] = useState<TaskRecord | null>(null);
+  const uid = useAccount()?.account.uid;
+  const can = useCan();
+  const { message } = App.useApp();
+  const finished = tasks.filter((t) => t.status !== 'running').length;
+  const clearAll = async () => {
+    try {
+      await removeTasks(uid, 'all');
+      void logEvent('history', 'cleared', `Cleared all activity (${finished} task${finished === 1 ? '' : 's'})`, { tasks: finished });
+      message.success('Activity cleared');
+    } catch {
+      message.error('Couldn’t clear it everywhere. Try again.');
+    }
+  };
 
   const visible = useMemo(() => (filter === 'all' ? tasks : tasks.filter((t) => t.status === filter)), [tasks, filter]);
   const live = selected ? tasks.find((t) => t.id === selected.id) ?? selected : null;
@@ -79,9 +95,16 @@ export function HistoryView({
         </IconButton>
         <span className="view-title">Activity</span>
         <span className="spacer" />
-        <IconButton label="Open full activity" onClick={() => void openConfiguration('/activity')}>
+        {can('activity.clear') && finished > 0 && (
+          <Popconfirm title="Clear all activity?" description="Every task and chat is removed, here and on your other browsers." okText="Clear all" okButtonProps={{ danger: true }} placement="bottomRight" onConfirm={clearAll}>
+            <IconButton label="Clear all activity" tooltip={false} title="Clear all activity">
+              <Trash2 size={15} />
+            </IconButton>
+          </Popconfirm>
+        )}
+        {can('page.activity') && <IconButton label="Open full activity" onClick={() => void openConfiguration('/activity')}>
           <ExternalLink size={15} />
-        </IconButton>
+        </IconButton>}
       </div>
       <div className="view-filter">
         <Segmented<Filter>

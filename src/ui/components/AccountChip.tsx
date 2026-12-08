@@ -1,6 +1,6 @@
 import { App, Dropdown } from 'antd';
 import { LogOut, UserRound, Users } from 'lucide-react';
-import { signOutNow } from '@/shared/firebase/app';
+import { signOutLogged } from '@/shared/firebase/audit';
 import { roleLabel } from '@/shared/firebase/usernames';
 import { fullName, type Profile } from '@/shared/firebase/profiles';
 import { useAccount } from '../hooks/useAccount';
@@ -53,7 +53,7 @@ export function AccountChip() {
             danger: true,
             icon: <LogOut size={15} />,
             label: 'Sign out',
-            onClick: () => modal.confirm({ title: `Sign out of ${app}?`, okText: 'Sign out', okButtonProps: { danger: true }, onOk: () => signOutNow() }),
+            onClick: () => modal.confirm({ title: `Sign out of ${app}?`, okText: 'Sign out', okButtonProps: { danger: true }, onOk: () => signOutLogged() }),
           },
         ],
       }}

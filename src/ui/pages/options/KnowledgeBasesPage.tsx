@@ -16,6 +16,7 @@ import { EmptyBlock, FieldLabel, Section, SettingRow } from './parts';
 import { ModelPicker } from '../../components/ModelPicker';
 import { useActionModels } from '../../hooks/useModelList';
 import { KIND_HELP, KIND_ICON, KnowledgeEditor } from './SitesPage';
+import { useCan } from '../../hooks/useAccount';
 
 /**
  * Knowledge bases the Knowledge Gather Agent wrote by crawling websites (“Learn this site” in the side panel) —
@@ -187,6 +188,8 @@ export function KnowledgeBaseDetailPage() {
   const navigate = useNavigate();
   const { modal } = App.useApp();
   const [tab, setTab] = useState('entries');
+  // Without the right: the entries, pages and export only — nothing switched, deleted or set.
+  const canEdit = useCan()('knowledge.edit');
 
   if (!kb) {
     return <EmptyBlock icon={<BookOpen size={22} />} title="This knowledge base isn’t here anymore" text="It may have been deleted." action={<Button onClick={() => navigate('/sites')}>Back</Button>} />;
@@ -208,10 +211,12 @@ export function KnowledgeBaseDetailPage() {
           </div>
         </div>
         <div className="page-head-actions">
-          <label className="row-gap align-center small">
-            <Switch checked={kb.enabled} onChange={(v) => update({ enabled: v })} aria-label="Use this knowledge base" />
-            {kb.enabled ? 'On' : 'Off'}
-          </label>
+          {canEdit && (
+            <label className="row-gap align-center small">
+              <Switch checked={kb.enabled} onChange={(v) => update({ enabled: v })} aria-label="Use this knowledge base" />
+              {kb.enabled ? 'On' : 'Off'}
+            </label>
+          )}
           <Dropdown
             trigger={['click']}
             menu={{
@@ -229,7 +234,7 @@ export function KnowledgeBaseDetailPage() {
               Export <ChevronDown size={14} />
             </Button>
           </Dropdown>
-          <Button
+          {canEdit && <Button
             danger
             type="text"
             icon={<Trash2 size={15} />}
@@ -247,7 +252,7 @@ export function KnowledgeBaseDetailPage() {
             }
           >
             Delete
-          </Button>
+          </Button>}
         </div>
       </header>
 
@@ -256,17 +261,17 @@ export function KnowledgeBaseDetailPage() {
         activeKey={tab}
         onChange={setTab}
         items={[
-          { key: 'entries', label: `Knowledge (${kb.entries.length})`, children: <EntriesTab kb={kb} /> },
-          { key: 'never', label: `Never click (${kb.neverClick.length})`, children: <NeverTab kb={kb} update={update} /> },
+          { key: 'entries', label: `Knowledge (${kb.entries.length})`, children: <EntriesTab kb={kb} canEdit={canEdit} /> },
+          ...(canEdit ? [{ key: 'never', label: `Never click (${kb.neverClick.length})`, children: <NeverTab kb={kb} update={update} /> }] : []),
           { key: 'pages', label: `Pages (${kb.pages.length})`, children: <PagesTab kb={kb} /> },
-          { key: 'settings', label: 'Settings', children: <SettingsTab kb={kb} update={update} /> },
+          ...(canEdit ? [{ key: 'settings', label: 'Settings', children: <SettingsTab kb={kb} update={update} /> }] : []),
         ]}
       />
     </>
   );
 }
 
-function EntriesTab({ kb }: { kb: KnowledgeBase }) {
+function EntriesTab({ kb, canEdit }: { kb: KnowledgeBase; canEdit: boolean }) {
   const dispatch = useAppDispatch();
   const { modal, message } = App.useApp();
   const [filter, setFilter] = useState<KnowledgeKind | 'all'>('all');
@@ -279,29 +284,31 @@ function EntriesTab({ kb }: { kb: KnowledgeBase }) {
       <div className="tab-toolbar">
         <Segmented<KnowledgeKind | 'all'> value={filter} onChange={setFilter} options={[{ value: 'all', label: 'All' }, ...kinds.map((k) => ({ value: k, label: KNOWLEDGE_KINDS[k].label }))]} />
         <span className="spacer" />
-        <Dropdown
-          trigger={['click']}
-          menu={{
-            items: kinds.map((k) => {
-              const Icon = KIND_ICON[k];
-              return { key: k, icon: <Icon size={14} />, label: <span className="menu-two-line"><strong>{KNOWLEDGE_KINDS[k].label}</strong><span>{KIND_HELP[k]}</span></span> };
-            }),
-            onClick: ({ key }) => setEditing({ entry: newEntry(key as KnowledgeKind), isNew: true }),
-          }}
-        >
-          <Button type="primary" icon={<Plus size={15} />}>
-            Add knowledge <ChevronDown size={14} />
-          </Button>
-        </Dropdown>
+        {canEdit && (
+          <Dropdown
+            trigger={['click']}
+            menu={{
+              items: kinds.map((k) => {
+                const Icon = KIND_ICON[k];
+                return { key: k, icon: <Icon size={14} />, label: <span className="menu-two-line"><strong>{KNOWLEDGE_KINDS[k].label}</strong><span>{KIND_HELP[k]}</span></span> };
+              }),
+              onClick: ({ key }) => setEditing({ entry: newEntry(key as KnowledgeKind), isNew: true }),
+            }}
+          >
+            <Button type="primary" icon={<Plus size={15} />}>
+              Add knowledge <ChevronDown size={14} />
+            </Button>
+          </Dropdown>
+        )}
       </div>
       {shown.length === 0 ? (
-        <EmptyBlock icon={<BookOpen size={22} />} title="No entries" text="Crawl the site with “Learn this site”, or add what you know by hand." action={<Button type="primary" onClick={() => setEditing({ entry: newEntry(filter === 'all' ? 'rule' : filter), isNew: true })}>Add an entry</Button>} />
+        <EmptyBlock icon={<BookOpen size={22} />} title="No entries" text={canEdit ? 'Crawl the site with “Learn this site”, or add what you know by hand.' : 'Nothing has been learned here yet.'} action={canEdit && <Button type="primary" onClick={() => setEditing({ entry: newEntry(filter === 'all' ? 'rule' : filter), isNew: true })}>Add an entry</Button>} />
       ) : (
         <FitList className="list-card" label="Knowledge">
           {shown.map((k) => {
             const Icon = KIND_ICON[k.kind];
             return (
-              <div key={k.id} className={`list-row ${k.enabled ? '' : 'is-off'}`} role="button" tabIndex={0} onClick={() => setEditing({ entry: k, isNew: false })} onKeyDown={(e) => e.key === 'Enter' && setEditing({ entry: k, isNew: false })}>
+              <div key={k.id} className={`list-row ${k.enabled ? '' : 'is-off'}${canEdit ? '' : ' is-readonly'}`} role={canEdit ? 'button' : undefined} tabIndex={canEdit ? 0 : undefined} onClick={() => canEdit && setEditing({ entry: k, isNew: false })} onKeyDown={(e) => canEdit && e.key === 'Enter' && setEditing({ entry: k, isNew: false })}>
                 <span className="list-icon">
                   <Icon size={16} />
                 </span>
@@ -311,7 +318,7 @@ function EntriesTab({ kb }: { kb: KnowledgeBase }) {
                 </span>
                 <span className="list-side" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
                   <span className="pill">{KNOWLEDGE_KINDS[k.kind].label}</span>
-                  <Switch size="small" checked={k.enabled} onChange={(v) => dispatch(configActions.upsertBaseEntry({ baseId: kb.id, entry: { ...k, enabled: v } }))} aria-label={`${k.title} ${k.enabled ? 'on' : 'off'}`} />
+                  <Switch size="small" disabled={!canEdit} checked={k.enabled} onChange={(v) => dispatch(configActions.upsertBaseEntry({ baseId: kb.id, entry: { ...k, enabled: v } }))} aria-label={`${k.title} ${k.enabled ? 'on' : 'off'}`} />
                 </span>
               </div>
             );

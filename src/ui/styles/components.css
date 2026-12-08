@@ -1334,6 +1334,79 @@
   font-size: 12.5px;
 }
 
+/* Super Admin: Overview and Audit log. */
+.overview-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin-bottom: 14px;
+  color: var(--text-muted);
+}
+
+.overview-totals strong {
+  color: var(--text);
+  font-size: 16px;
+  margin-right: 4px;
+}
+
+.overview-rate,
+.audit-meta {
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+.overview-detail,
+.audit-detail {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+
+.overview-list,
+.audit-detail > div {
+  display: grid;
+  grid-template-columns: 150px 1fr;
+  gap: 12px;
+}
+
+.audit-detail dt {
+  font-weight: 600;
+}
+
+.audit-detail dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.audit-detail pre {
+  margin: 0;
+  max-height: 240px;
+  overflow: auto;
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+
+.overview-list span {
+  overflow-wrap: anywhere;
+}
+
+.audit-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.audit-summary {
+  overflow-wrap: anywhere;
+}
+
+.audit-more {
+  display: flex;
+  justify-content: center;
+  margin-top: 12px;
+}
+
 .auth-hint {
   color: var(--text-muted);
   font-size: 12.5px;

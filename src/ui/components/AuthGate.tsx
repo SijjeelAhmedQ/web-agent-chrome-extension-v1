@@ -7,6 +7,9 @@ import { AccountContext } from '../hooks/useAccount';
 import { useAppName } from '../hooks/useAppName';
 import { watchBranding } from '@/shared/firebase/branding';
 import { startSharedTools } from '@/shared/firebase/sharedTools';
+import { cachedPermissions, watchPermissions } from '@/shared/firebase/access';
+import { startAudit } from '@/shared/firebase/audit';
+import { DEFAULT_PERMISSIONS, type RolePermissions } from '@/shared/permissions';
 import { Sparkle } from './Brand';
 import { getItem, setItem } from '@/shared/storage/storage';
 
@@ -29,6 +32,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [off, setOff] = useState(false);
   const [sync, setSync] = useState<SyncStatus>({ state: 'idle' });
+  // What each role may do: the last rights this browser saw at once, then the cloud's (and each change to them).
+  const [permissions, setPermissions] = useState<RolePermissions>(DEFAULT_PERMISSIONS);
   /** Has a profile — an admin added this account (undefined: still looking). */
   const [member, setMember] = useState<boolean | undefined>(undefined);
   useEffect(() => watchAccount(setAccount), []);
@@ -39,16 +44,20 @@ export function AuthGate({ children }: { children: ReactNode }) {
     if (!uid || !account) return;
     let stop: (() => void) | null = null;
     let stopTools: (() => void) | null = null;
+    let stopPerms: (() => void) | null = null;
+    let audit: ReturnType<typeof startAudit> | null = null;
     let gone = false;
     const unwatchOff = watchDisabled(uid, (o) => !gone && setOff(o));
     // A user who got in on this browser before: in at once (four seconds of “Signing you in…” on every page), while
     // the check below runs; what it finds changes the screen. The rules are what keep the data, not this.
-    void getItem<string>(MEMBER_KEY).then((was) => {
-      if (!gone && was === uid) setMember((m) => m ?? true);
-    });
-    void getItem<string>(ROLE_KEY).then((was) => {
-      const [who, r] = (was ?? '').split(':');
-      if (!gone && who === uid && (r === 'admin' || r === 'superadmin')) setRole(r);
+    // The role and the access rights first, then in: a page opened by its address (#/audit) isn't sent away for a
+    // moment's "controller" before the role is read.
+    void Promise.all([getItem<string>(MEMBER_KEY), getItem<string>(ROLE_KEY), cachedPermissions()]).then(([was, roleWas, perms]) => {
+      if (gone) return;
+      const [who, r] = (roleWas ?? '').split(':');
+      if (who === uid && (r === 'admin' || r === 'superadmin')) setRole(r);
+      setPermissions(perms);
+      if (was === uid) setMember((m) => m ?? true);
     });
     // Only an account an admin added (it has a profile) gets in — and only then is anything synced.
     void freshToken()
@@ -68,9 +77,14 @@ export function AuthGate({ children }: { children: ReactNode }) {
         void touchProfile(account).catch(() => undefined);
         // The one tool list everyone uses; a Super Admin's changes to it go up.
         stopTools = startSharedTools(r === 'superadmin');
+        stopPerms = watchPermissions((next) => !gone && setPermissions(next));
+        // The audit log: tasks, sign-ins and errors now; what the user makes and changes once the first sync is done
+        // (before it, this browser may still hold another account's setup).
+        audit = startAudit(uid);
         void startSync(uid, (s) => {
           if (gone) return;
           setSync(s);
+          if (s.state === 'synced') audit?.ready();
           if (s.state === 'error') console.warn('[sync]', s.error);
         }).then((f) => (gone ? f() : (stop = f)));
       })
@@ -79,6 +93,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
       gone = true;
       stop?.();
       stopTools?.();
+      stopPerms?.();
+      audit?.stop();
       unwatchOff();
       setRole('controller');
       setProfile(null);
@@ -93,7 +109,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   if (member === undefined) return <Loading text="Signing you in…" />;
   if (!member) return <NoAccess email={account.email ?? ''} />;
   if (off) return <Inactive />;
-  return <AccountContext.Provider value={{ account, admin: managesUsers(role), superAdmin: role === 'superadmin', role, profile, reloadProfile: () => void myProfile(account.uid).then(setProfile), sync }}>{children}</AccountContext.Provider>;
+  return <AccountContext.Provider value={{ account, admin: managesUsers(role), superAdmin: role === 'superadmin', role, profile, reloadProfile: () => void myProfile(account.uid).then(setProfile), sync, permissions }}>{children}</AccountContext.Provider>;
 }
 
 /** Signed in, but no admin added this account: nothing of the extension, and the rules give it no data. */

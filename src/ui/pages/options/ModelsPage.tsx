@@ -15,6 +15,7 @@ import { FieldLabel, PageHeader, Section } from './parts';
 import { ModelPicker } from '../../components/ModelPicker';
 import { useActionModels } from '../../hooks/useModelList';
 import { PickableModels } from './PickableModels';
+import { useCan } from '../../hooks/useAccount';
 
 type TestState = { status: 'idle' | 'testing' | 'ok' | 'error'; message?: string };
 
@@ -86,6 +87,8 @@ export function ModelsPage() {
   };
 
   const defaultId = settings.defaultProviderId ?? providers[0]?.id;
+  // Without the right: the connections are shown and tested, but none can be added, changed or deleted.
+  const canEdit = useCan()('models.edit');
 
   return (
     <>
@@ -93,7 +96,7 @@ export function ModelsPage() {
         title="Models"
         description="Connect the AI that powers your agents — on this computer or from a provider. Each agent can use a different one."
         actions={
-          providers.length > 0 && (
+          canEdit && providers.length > 0 && (
             <Button type="primary" icon={<Plus size={16} />} onClick={() => setPicking(true)}>
               Add connection
             </Button>
@@ -104,10 +107,10 @@ export function ModelsPage() {
       {providers.length === 0 ? (
         <Section>
           <div className="preset-intro">
-            <div className="preset-intro-title">Choose where your model runs</div>
-            <div className="muted small">You can add more connections later.</div>
+            <div className="preset-intro-title">{canEdit ? 'Choose where your model runs' : 'No model is connected yet'}</div>
+            <div className="muted small">{canEdit ? 'You can add more connections later.' : 'Your role can’t add a model connection. Ask your admin.'}</div>
           </div>
-          <PresetGrid onPick={startFromPreset} />
+          {canEdit && <PresetGrid onPick={startFromPreset} />}
         </Section>
       ) : (
         <div className="list-card" aria-label="Connections">
@@ -118,7 +121,7 @@ export function ModelsPage() {
             return (
               <div key={p.id} className="provider-row">
                 <PresetBadge preset={preset} />
-                <button type="button" className="provider-main" onClick={() => setEditing({ provider: p, isNew: false })}>
+                <button type="button" className={`provider-main${canEdit ? '' : ' is-readonly'}`} tabIndex={canEdit ? undefined : -1} onClick={() => canEdit && setEditing({ provider: p, isNew: false })}>
                   <span className="list-title">
                     {p.name} {p.id === defaultId && <span className="pill success">Default</span>}
                   </span>
@@ -145,8 +148,7 @@ export function ModelsPage() {
                     menu={{
                       items: [
                         { key: 'default', icon: <Star size={14} />, label: 'Make default', disabled: p.id === defaultId },
-                        { type: 'divider' },
-                        { key: 'delete', icon: <Trash2 size={14} />, label: 'Delete', danger: true },
+                        ...(canEdit ? [{ type: 'divider' as const }, { key: 'delete', icon: <Trash2 size={14} />, label: 'Delete', danger: true }] : []),
                       ],
                       onClick: ({ key }) => {
                         if (key === 'default') dispatch(configActions.updateSettings({ defaultProviderId: p.id }));

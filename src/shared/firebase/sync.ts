@@ -1,6 +1,6 @@
 import { collection, doc, getDoc, getDocs, getFirestore, onSnapshot, setDoc, writeBatch, type Firestore } from 'firebase/firestore';
 import type { TaskRecord } from '@/shared/types/history';
-import { clearHistory, loadHistory, upsertTask, watchHistory } from '@/shared/storage/historyStore';
+import { clearHistory, deleteTask, loadHistory, upsertTask, watchHistory } from '@/shared/storage/historyStore';
 import { COST_LEDGER_KEY, loadLedger, watchLedger, type CostLedger } from '@/shared/storage/costLedger';
 import { namesIn, redactTask, taskTexts } from './redact';
 import type { AppConfig, KnowledgeBase } from '@/shared/types/config';
@@ -165,6 +165,48 @@ async function deviceId(): Promise<string> {
   const id = crypto.randomUUID();
   await setItem(DEVICE_KEY, id);
   return id;
+}
+
+/**
+ * What the user removed from their activity — every task begun before `before` ("Clear all"), and these ids — kept in
+ * `users/{uid}/state/historyRemoved`. Without it the next sync (here or on another browser that still has them) brought
+ * the tasks back from the cloud.
+ */
+interface RemovedTasks {
+  before: number;
+  ids: string[];
+}
+const MAX_REMOVED_IDS = 500;
+const removedRef = (uid: string) => doc(firestore(), 'users', uid, 'state', 'historyRemoved');
+const readRemoved = async (uid: string): Promise<RemovedTasks> => {
+  const d = await getDoc(removedRef(uid));
+  const x = (d.exists() ? d.data() : {}) as Partial<RemovedTasks>;
+  return { before: Number(x.before) || 0, ids: Array.isArray(x.ids) ? x.ids.filter((i): i is string => typeof i === 'string') : [] };
+};
+export const isRemoved = (r: RemovedTasks, t: Pick<TaskRecord, 'id' | 'startedAt' | 'status'>) => t.status !== 'running' && (t.startedAt < r.before || r.ids.includes(t.id));
+
+/**
+ * Removes tasks from the activity, in this browser and — signed in (`uid`) — in the cloud and every other browser of the
+ * account: `'all'`, or these ids. A running task stays.
+ */
+export async function removeTasks(uid: string | undefined, which: 'all' | string[]): Promise<void> {
+  const now = Date.now();
+  if (which === 'all') {
+    const running = (await loadHistory()).filter((t) => t.status === 'running');
+    await clearHistory();
+    for (const t of running) await upsertTask(t);
+  } else for (const id of which) await deleteTask(id);
+  if (!uid || (await getItem<string>(OWNER_KEY)) !== uid) return;
+  const had = await readRemoved(uid).catch(() => ({ before: 0, ids: [] }) as RemovedTasks);
+  const next: RemovedTasks = which === 'all' ? { before: now, ids: [] } : { before: had.before, ids: [...new Set([...had.ids, ...which])].slice(-MAX_REMOVED_IDS) };
+  await setDoc(removedRef(uid), next);
+  const histRef = collection(firestore(), 'users', uid, 'history');
+  const docs = which === 'all' ? (await getDocs(histRef)).docs.filter((d) => Number(d.data().at ?? 0) < now).map((d) => d.ref) : which.map((id) => doc(histRef, id));
+  for (let i = 0; i < docs.length; i += 400) {
+    const batch = writeBatch(firestore());
+    for (const r of docs.slice(i, i + 400)) batch.delete(r);
+    await batch.commit();
+  }
 }
 
 export interface SyncStatus {
@@ -363,9 +405,15 @@ export async function startSync(uid: string, onStatus: (s: SyncStatus) => void =
   //    (`redactTask`); another browser's tasks come here as they went up.
   const histRef = collection(fs, 'users', uid, 'history');
   const sentTasks = new Map<string, string>();
+  // What the user removed (here or on another browser): never brought back, never sent up again.
+  let removed: RemovedTasks = await readRemoved(uid).catch(() => ({ before: 0, ids: [] }));
+  const dropRemoved = async () => {
+    if (!(await ours())) return;
+    for (const t of await loadHistory()) if (isRemoved(removed, t)) await deleteTask(t.id);
+  };
   const pushHistory = async (tasks: TaskRecord[]) => {
     if (!(await ours())) return;
-    const finished = tasks.filter((t) => t.status !== 'running');
+    const finished = tasks.filter((t) => t.status !== 'running' && !isRemoved(removed, t));
     const known = namesIn(finished.flatMap(taskTexts));
     const batch = writeBatch(fs);
     let writes = 0;
@@ -387,8 +435,11 @@ export async function startSync(uid: string, onStatus: (s: SyncStatus) => void =
     for (const d of cloud.docs) {
       const m = d.data() as { json: string; hash: string };
       sentTasks.set(d.id, m.hash);
-      if (take && !have.has(d.id)) await upsertTask(JSON.parse(m.json) as TaskRecord);
+      if (!take || have.has(d.id)) continue;
+      const task = JSON.parse(m.json) as TaskRecord;
+      if (!isRemoved(removed, task)) await upsertTask(task);
     }
+    await dropRemoved();
     await pushHistory(await loadHistory());
   } catch (err) {
     fail(err);
@@ -406,9 +457,23 @@ export async function startSync(uid: string, onStatus: (s: SyncStatus) => void =
         if (change.type === 'removed' || m.by === me || sentTasks.get(change.doc.id) === m.hash) continue;
         sentTasks.set(change.doc.id, m.hash);
         void Promise.all([ours(), loadHistory()])
-          .then(([take, tasks]) => (!take || tasks.some((t) => t.id === change.doc.id) ? undefined : upsertTask(JSON.parse(m.json) as TaskRecord)))
+          .then(([take, tasks]) => {
+            if (!take || tasks.some((t) => t.id === change.doc.id)) return;
+            const task = JSON.parse(m.json) as TaskRecord;
+            return isRemoved(removed, task) ? undefined : upsertTask(task);
+          })
           .catch(fail);
       }
+    },
+    fail,
+  );
+  // Removed on another browser: gone here too.
+  const unwatchRemoved = onSnapshot(
+    removedRef(uid),
+    (snap) => {
+      const x = (snap.exists() ? snap.data() : {}) as Partial<RemovedTasks>;
+      removed = { before: Number(x.before) || 0, ids: Array.isArray(x.ids) ? x.ids.filter((i): i is string => typeof i === 'string') : [] };
+      void dropRemoved().catch(fail);
     },
     fail,
   );
@@ -445,6 +510,7 @@ export async function startSync(uid: string, onStatus: (s: SyncStatus) => void =
     unwatchKbs();
     unwatchHistory();
     unwatchCloudHistory();
+    unwatchRemoved();
     unwatchCosts();
   };
   stopAll = stop;
