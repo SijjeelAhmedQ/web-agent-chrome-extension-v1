@@ -53,7 +53,7 @@ const optionText = (o: Element) => (o.textContent?.trim() || o.getAttribute('val
  * A dropdown's choices: read from its own list — opened first when it is not open (and closed again after), since
  * libraries name a field's list only while it shows. Nothing is chosen.
  */
-export async function choicesOf(el: Element): Promise<{ options: string[] }> {
+export async function choicesOf(el: Element): Promise<{ options: string[]; own: boolean }> {
   let lists = listOf(el).filter((l) => l.querySelector('[role="option"], option'));
   let opened = false;
   if (!lists.length && opensList(el)) {
@@ -61,7 +61,16 @@ export async function choicesOf(el: Element): Promise<{ options: string[] }> {
     opened = true;
     lists = await waitForList(el);
   }
+  // Read while still open: a library names the field's list only while it shows.
+  const own = lists.length > 0 && ownsList(el);
   const options = lists.flatMap((l) => Array.from(l.querySelectorAll('[role="option"], option')).map(optionText));
   if (opened) await closeList(el);
-  return { options: [...new Set(options.filter(Boolean))].slice(0, 300) };
+  return { options: [...new Set(options.filter(Boolean))].slice(0, 300), own };
 }
+
+/**
+ * The field names its list itself (aria-controls / aria-owns, a datalist) — that list is its own, even when another
+ * dropdown showed the same choices just before (OctansCare's New tag “Category” and the page's “Filter by category”).
+ */
+const ownsList = (el: Element) =>
+  [el.getAttribute('aria-controls'), el.getAttribute('aria-owns')].some((v) => !!v && v.split(/\s+/).some((id) => !!document.getElementById(id))) || (el instanceof HTMLInputElement && !!el.list);

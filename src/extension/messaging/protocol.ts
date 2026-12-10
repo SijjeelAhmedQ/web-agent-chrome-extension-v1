@@ -162,8 +162,8 @@ export interface ResponseMap {
   fieldText: { value: string };
   clear: TypeResult;
   select: SelectResult;
-  /** A dropdown's choices (the list it controls). */
-  choices: { options: string[] };
+  /** A dropdown's choices (the list it controls). `own`: the field names that list itself (aria-controls / owns, a datalist). */
+  choices: { options: string[]; own?: boolean };
   /** After a refused save: the fields that show an error, and the form's messages. */
   formErrors: { fields: { id: number; label: string; value: string; error: string }[]; messages: string[] };
   scroll: ScrollResult;

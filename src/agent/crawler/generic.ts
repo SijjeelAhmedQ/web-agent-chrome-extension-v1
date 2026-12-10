@@ -88,6 +88,9 @@ export function genericTitle(title: string, ctx: GenericContext = {}): string {
     if (aboutKind) return original;
     return `${confirm[1][0].toUpperCase()}${confirm[1].slice(1).toLowerCase()} — confirmation`;
   }
+  // “Adjustment × Receptionist Test 2”: one cell of a grid (a service × a level), named after its row and column —
+  // two records, never the form's kind. Seven “… × Receptionist Test” forms came from one Service mapping table.
+  if (/^[^×✕]+\s[×✕]\s[^×✕]+$/.test(original)) return ctx.page ? `${ctx.page} — a record's pop-up` : "A record's pop-up";
   // “QR code — Richard Roe”, “Document Vault — John Stiles”: the part before the dash.
   const parts = t.split(/\s+[—–·]\s+|\s+-\s+/).filter(Boolean);
   if (parts.length > 1 && parts.slice(1).every((p) => nameLike(p, ctx.recordWords))) t = parts[0];

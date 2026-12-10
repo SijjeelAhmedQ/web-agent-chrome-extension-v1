@@ -2383,23 +2383,26 @@ export class CrawlRun {
   private lastChoices: { id: number; key: string } | null = null;
 
   private async optionsOf(el: ElementInfo): Promise<string[]> {
-    const stale = (options: string[]) => !!this.lastChoices && this.lastChoices.id !== el.id && this.lastChoices.key === options.join('|');
+    // The same choices as the dropdown read just before: that one's list left open — unless the field names this list
+    // as its own (New tag's “Category” has the same twelve as the page's “Filter by category”, and was left empty).
+    const stale = (options: string[], own?: boolean) => !own && !!this.lastChoices && this.lastChoices.id !== el.id && this.lastChoices.key === options.join('|');
+    const none = { options: [] as string[], own: false };
     // The list the field points at is often in the page already (hidden): read as it is, nothing opened or re-drawn.
-    const kept = await this.browser.send({ kind: 'choices', id: el.id }).catch(() => ({ options: [] as string[] }));
-    if (kept.options.length && !stale(kept.options)) return this.choicesRead(el, kept.options);
+    const kept = await this.browser.send({ kind: 'choices', id: el.id }).catch(() => none);
+    if (kept.options.length && !stale(kept.options, kept.own)) return this.choicesRead(el, kept.options);
     this.set({ doing: `Opening “${labelOf(el) || el.label || el.role}” to read its choices` });
     await this.browser.send({ kind: 'click', id: el.id, highlight: this.o.config.settings.highlightActions });
     await sleep(450, this.abort.signal);
-    let { options } = await this.browser.send({ kind: 'choices', id: el.id }).catch(() => ({ options: [] as string[] }));
+    let { options, own } = await this.browser.send({ kind: 'choices', id: el.id }).catch(() => none);
     // A list that opens only to a real mouse click (OrangeHRM's selects ignore a script's): clicked as a person does,
     // and closed the same way after (it stays open on a Tab — the next field then read this one's list as its own).
     let real: { x: number; y: number } | null = null;
-    if (!options.length || stale(options)) {
+    if (!options.length || stale(options, own)) {
       real = await this.browser.send({ kind: 'pointAt', id: el.id }).catch(() => null);
       if (real) {
         await this.browser.realClick(real.x, real.y, false).catch(() => null);
         await sleep(400, this.abort.signal);
-        ({ options } = await this.browser.send({ kind: 'choices', id: el.id }).catch(() => ({ options: [] as string[] })));
+        ({ options, own } = await this.browser.send({ kind: 'choices', id: el.id }).catch(() => none));
       }
     }
     if (real) {
@@ -2414,7 +2417,7 @@ export class CrawlRun {
       await this.browser.send({ kind: 'key', key: 'Tab', id: el.id }).catch(() => undefined);
     }
     await sleep(200, this.abort.signal);
-    return this.choicesRead(el, stale(options) ? [] : options);
+    return this.choicesRead(el, stale(options, own) ? [] : options);
   }
 
   private choicesRead(el: ElementInfo, options: string[]): string[] {

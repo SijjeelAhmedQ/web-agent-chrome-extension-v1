@@ -18,6 +18,9 @@ describe('generic names', () => {
     expect(genericTitle('Deregister Dr jane doe?')).toBe('Deregister — confirmation');
     expect(genericTitle('Reverse RCPT-000045')).toBe('Reverse — confirmation');
     expect(genericTitle('Ana FLOW1016A-Smith', { page: 'Practice members' })).toBe("Practice members — a record's pop-up");
+    // A grid cell's pop-up, named after its row × column.
+    expect(genericTitle('Adjustment × Receptionist Test 2', { page: 'Service mapping' })).toBe("Service mapping — a record's pop-up");
+    expect(genericTitle('New Patient Adult × CP2', { page: 'Service mapping' })).toBe("Service mapping — a record's pop-up");
   });
 
   it('leaves a form’s own name as it is', () => {
