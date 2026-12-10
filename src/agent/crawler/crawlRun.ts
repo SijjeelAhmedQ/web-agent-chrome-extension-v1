@@ -507,6 +507,8 @@ export class CrawlRun {
   private refillUseless = new Set<string>();
   /** Words of the records the pages list (their table rows): a pop-up named only by them is one record's. */
   private recordWords = new Set<string>();
+  /** Each page's place in the site's side menu, read from the page (“Care › Practice members”), by its address. */
+  private menuPaths = new Map<string, string>();
   private skipAll = new Set<string>();
   /** Screens seen (title and headings without dates): one seen again is not a new page. */
   private screens = new Set<string>();
@@ -1186,6 +1188,7 @@ export class CrawlRun {
       template: templateOf(url) + (screenOf ? `#screen:${from?.via ?? ''}` : ''),
       ...(from ? { from } : {}),
       ...(screenOf ? { screenOf } : {}),
+      ...(!screenOf && this.menuPaths.get(url) ? { menu: this.menuPaths.get(url) } : {}),
       headings: snap.headings,
       text: snap.text,
       controls,
@@ -1201,17 +1204,41 @@ export class CrawlRun {
     const res = await chrome.scripting
       .executeScript({
         target: { tabId: tab.id! },
-        func: () =>
-          Array.from(document.querySelectorAll('a[href]'))
+        func: () => {
+          const words = (e: Element) => ((e as HTMLElement).innerText || e.textContent || '').replace(/\s+/g, ' ').trim();
+          // A side menu link's group: the short label just before the branch it sits in (“Care” above “Practice
+          // members”). Read from the page, never guessed — the model put Practice members under “Overview”, the
+          // group whose items come before “Care” in the menu's text.
+          const groupOf = (a: Element): string => {
+            const menu = a.closest('nav, aside, [role=navigation]');
+            if (!menu) return '';
+            for (let el: Element | null = a; el && el !== menu; el = el.parentElement) {
+              const prev = el.previousElementSibling;
+              if (!prev || prev.querySelector('a[href]') || prev.matches('a[href]')) continue;
+              const t = words(prev);
+              if (t.length >= 2 && t.length <= 40 && /\p{L}/u.test(t)) return t;
+            }
+            return '';
+          };
+          return Array.from(document.querySelectorAll('a[href]'))
             .slice(0, 1500)
-            .map((a) => ({ href: (a as HTMLAnchorElement).href, text: ((a as HTMLElement).innerText || a.getAttribute('aria-label') || a.getAttribute('title') || '').replace(/\s+/g, ' ').trim().slice(0, 80) })),
+            .map((a) => {
+              const text = (words(a) || a.getAttribute('aria-label') || a.getAttribute('title') || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+              const inMenu = !!a.closest('nav, aside, [role=navigation]');
+              const group = inMenu ? groupOf(a) : '';
+              // Its name without the count badge glued to it (“Practice members87”): its aria-label, else its words.
+              const name = (a.getAttribute('aria-label') || text).replace(/(?<=\p{L})\s*\d+$/u, '').trim();
+              return { href: (a as HTMLAnchorElement).href, text, ...(inMenu && name ? { menu: group && group !== name ? `${group} › ${name}` : name } : {}) };
+            });
+        },
       })
       .catch(() => []);
-    const links = (res[0]?.result ?? []) as { href: string; text: string }[];
+    const links = (res[0]?.result ?? []) as { href: string; text: string; menu?: string }[];
     let added = 0;
     for (const l of links) {
       const url = normalizeUrl(l.href, pageUrl);
       if (!url || !sameSite(url, this.state.host) || isLogoutUrl(url)) continue;
+      if (l.menu && !this.menuPaths.has(url)) this.menuPaths.set(url, l.menu);
       if (this.enqueue({ url, from: { url: pageUrl, title: pageTitle, via: l.text ? `link “${l.text}”` : `link to ${pathOf(url)}` } })) added++;
     }
     if (added) this.log(`Found ${added} new link${added === 1 ? '' : 's'}.`);
@@ -3068,7 +3095,7 @@ export class CrawlRun {
     if (!this.state.pages.length) return;
     this.set({ doing: 'Writing the site map and workflows…' });
     const known = this.state.proposals.map((p) => `${p.kind}: ${p.title} — ${p.content.split('\n')[0].slice(0, 120)}`);
-    const pages = this.state.pages.map((p) => ({ title: p.title, url: p.url, via: this.vias.get(p.url) || undefined }));
+    const pages = this.state.pages.map((p) => ({ title: p.title, url: p.url, via: this.vias.get(p.url) || undefined, menu: this.menuPaths.get(p.url) }));
     const written = await this.call(sitePrompt(this.state.siteName, pages, known, this.notes, this.budget), 'Writing the site map and workflows');
     if (written) this.addWritten(written.entries, written.neverClick, this.state.startUrl);
   }

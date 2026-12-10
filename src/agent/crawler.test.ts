@@ -97,6 +97,11 @@ describe('the model’s answer', () => {
     expect(budgetFor(16_384)).toBeGreaterThan(20_000);
     expect(budgetFor(undefined)).toBe(24_000);
   });
+
+  it('gives the model the side menu path read from the page', () => {
+    const text = describePage({ url: 'https://a.com/patients', title: 'Practice members', template: '/patients', menu: 'Care › Practice members', headings: [], text: '', controls: [], fields: [], clicks: [], dialogs: [] }, 8000);
+    expect(text).toContain('Side menu: "Care" › "Practice members"');
+  });
 });
 
 describe('saving the knowledge', () => {

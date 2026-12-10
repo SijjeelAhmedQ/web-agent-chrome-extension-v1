@@ -11,6 +11,8 @@ export interface PageCapture {
   from?: { url: string; title: string; via: string };
   /** A screen of another page that has no address of its own (a tab, a view). */
   screenOf?: string;
+  /** Its place in the site's side menu, read from the page by code: “Care › Practice members”. */
+  menu?: string;
   headings: string[];
   text: string;
   /** The page's controls, one per line: `button “Save”`, `link “Patients” → /patients`. */
@@ -81,6 +83,7 @@ export function describePage(p: PageCapture, budget: number): string {
     `Title: ${p.title || '(none)'}`,
     p.screenOf ? `This is a screen inside the page ${p.screenOf} (the address does not change).` : '',
     p.from ? `Reached from "${p.from.title}" by clicking: ${p.from.via}` : 'This is where the crawl started.',
+    p.menu ? `Side menu: ${p.menu.split(' › ').map((s) => `"${s}"`).join(' › ')} — read from the menu itself: the navigation entry uses exactly this path (its group name too), never another group.` : '',
     section('Headings', p.headings, b * 0.06),
     // What its forms require (a save refused, the fields it marked, the formats it asked for) comes first and whole:
     // it is what the agent most needs to fill them in right.
@@ -116,8 +119,8 @@ export function pagePrompt(p: PageCapture, budget: number, known: string[] = [])
  * The last call: the whole site at once — the map of its pages and what is known — for the site's navigation,
  * its rules and its workflows (tasks that go over more than one page).
  */
-export function sitePrompt(siteName: string, pages: { title: string; url: string; via?: string }[], known: string[], notes: string[], budget: number): ChatMessage[] {
-  const map = pages.map((p) => `- ${p.title || '(untitled)'} — ${pathOf(p.url)}${p.via ? ` — reached by: ${p.via}` : ''}`);
+export function sitePrompt(siteName: string, pages: { title: string; url: string; via?: string; menu?: string }[], known: string[], notes: string[], budget: number): ChatMessage[] {
+  const map = pages.map((p) => `- ${p.title || '(untitled)'} — ${pathOf(p.url)}${p.menu ? ` — side menu: ${p.menu}` : p.via ? ` — reached by: ${p.via}` : ''}`);
   return [
     { role: 'system', content: `${KNOWLEDGE_ROLE}\n\n${KNOWLEDGE_FORMAT}` },
     {

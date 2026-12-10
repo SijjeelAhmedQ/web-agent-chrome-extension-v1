@@ -64,6 +64,7 @@ export function checkRequest(e: KnowledgeEntry): string {
     `--- Knowledge (${e.kind}): ${e.title}${e.trigger ? `\nExample request: ${e.trigger}` : ''}\n${e.content.slice(0, 3500)}\n---`,
     `How to judge: what matters is whether an agent following it would get the task right — the way there, the names of menus, buttons, tabs, fields and columns, required fields, formats, what a button does. Live data is not knowledge: counts ("Practice members (77)"), dates, records and names in lists change every day — ignore them. Something the entry leaves out, or that you did not get to check, is not wrong.`,
     `NOT reasons for PARTLY or WRONG: a number or count that differs, a switch or tick box that is on instead of off (or the reverse), a date, a record in a list, a status — all of these are the site's data, which changes. Also not: a part you could not open or see.`,
+    `PARTLY and WRONG need something you SAW on the live site that differs from the entry — name it (“the menu group is Care, not Overview”, “the button is Run report”). A part you did not open, read or get to is never PARTLY: when everything you did see matches, the verdict is CORRECT — say in the sentences what you did not open.`,
     `Answer in two or three sentences, then end with exactly one line: "VERDICT: CORRECT", "VERDICT: PARTLY — <what is wrong>", "VERDICT: WRONG — <what is wrong>" or "VERDICT: UNCHECKED — <why>". CORRECT: what it says holds. PARTLY: it holds, but a control, field, tab, step or path it names is wrong or gone. WRONG: following it fails or misleads (the way there doesn't exist, the main control isn't there). UNCHECKED: you could not get to what it describes.`,
   ].join('\n');
 }
@@ -98,8 +99,16 @@ export function parseVerdict(answer: string | undefined): Pick<KnowledgeCheckIte
   if (word === 'UNCHECKED' || word === 'NOT CHECKED') return { verdict: 'unclear', note: (m[2] || 'Could not get to it.').replace(/\s+/g, ' ').trim().slice(0, 240) };
   const verdict = word === 'CORRECT' ? 'correct' : word.startsWith('PARTI') || word === 'PARTLY' ? 'partly' : 'wrong';
   const note = (m[2] || (answer ?? '').slice(0, m.index).trim()).replace(/\s+/g, ' ').trim().slice(0, 240);
+  // “PARTLY — the Status dropdown was not opened, so that detail is unverified; everything else matches”: nothing seen
+  // differs — only a part not looked at, which the check's own rule says is not wrong (6 of 16 PARTLY on octans).
+  if (verdict === 'partly' && onlyUnchecked(note)) return { verdict: 'correct', note: `Matches; not checked: ${note}`.slice(0, 240) };
   return { verdict, note };
 }
+
+/** Saying only that something was not opened or verified — no control, path or label seen to differ. */
+const UNCHECKED_WORDS = /\b(not (been )?(opened|checked|verified|confirmed|read|tested|clicked|reached)|unverified|unconfirmed|could not (be )?(verif|confirm|check|open|see)|did not (open|check|verify|confirm|click|read))/i;
+const DIFFERS_WORDS = /\b(differ|instead|rather than|does not exist|doesn'?t exist|not exist|no (item|button|link|tab|field|column|menu|control|form|section|page)|not found|not there|missing|gone|wrong|is labell?ed|is called|is named|shows? “|shows? "|live (page|form|site) (has|shows)|not under|under “|under ")/i;
+export const onlyUnchecked = (note: string) => UNCHECKED_WORDS.test(note) && !DIFFERS_WORDS.test(note);
 
 /**
  * A new check joined to the ones before: each entry's newest verdict, only entries the knowledge base still has — so

@@ -44,6 +44,24 @@ describe('knowledge check', () => {
     expect(parseVerdict('VERDICT: UNCHECKED — the page showed nothing')).toEqual({ verdict: 'unclear', note: 'the page showed nothing' });
   });
 
+  it('counts a PARTLY that only names parts not looked at as correct — never one that names a difference', () => {
+    // Said on octans 2026-12-10: nothing seen differed.
+    for (const n of [
+      "the Status dropdown's option list was not checked (it was not opened), so that detail is unverified; everything else matches the live page.",
+      'The table, top controls and row actions match, but the New booking link and QR code pop-ups were not opened, so their fields and buttons are unverified.',
+    ])
+      expect(parseVerdict(`VERDICT: PARTLY — ${n}`).verdict).toBe('correct');
+    // Something seen to differ stays PARTLY.
+    for (const n of [
+      'the side-menu path is not confirmed: the menu shows "Reports" and "Analytics" links, but no item named "#15 Visit Timings Report" appears in the text read.',
+      'the page is reached from the side menu under "Care", not "Overview" as the entry says; the page itself and its header controls and row buttons are as described.',
+      'the entry\'s "ACC list status" column is labelled "ACC list" on the live page, and I did not open the Add/Edit form to confirm the Default side dropdown',
+      'the "Add listing" text box and button, which the entry describes in the X-ray Listings section, were not found on the page when I looked.',
+      'Step 2 says to click the report name, but the name is not a control; the "Run report" link in its row is what opens the report page.',
+    ])
+      expect(parseVerdict(`VERDICT: PARTLY — ${n}`).verdict).toBe('partly');
+  });
+
   it('scores over every entry checked, newest verdict each', () => {
     const before = { at: 1, items: [{ entryId: 'a', title: 'a', kind: 'page' as const, verdict: 'wrong' as const, note: '' }, { entryId: 'gone', title: 'g', kind: 'page' as const, verdict: 'correct' as const, note: '' }] };
     const joined = joinChecks(before, [{ entryId: 'a', title: 'a', kind: 'page', verdict: 'correct', note: '' }, { entryId: 'b', title: 'b', kind: 'page', verdict: 'partly', note: '' }, { entryId: 'c', title: 'c', kind: 'page', verdict: 'unclear', note: '' }], [{ id: 'a' }, { id: 'b' }, { id: 'c' }], 9);
