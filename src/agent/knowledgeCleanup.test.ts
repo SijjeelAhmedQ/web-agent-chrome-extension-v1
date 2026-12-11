@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { cleanByCode, cleanWithModel, requiredTitle, withoutGibberish } from './crawler/cleanup';
 import { pageTitle, recordNameOf, requiredFieldsText, templateName } from './crawler/crawlRun';
-import { crawlTitle, genericTitle, gibberish, withoutValues } from './crawler/generic';
+import { crawlTitle, genericTitle, gibberish, rowButtonName, withoutIds, withoutValues } from './crawler/generic';
 import { addProposals, joinContent, MAX_ENTRY } from './crawler/merge';
 import type { KnowledgeEntry } from '@/shared/types/config';
 import type { ChatRequest, LlmClient } from './llm/types';
@@ -265,5 +265,38 @@ describe('a record page whose title is only the app’s name (octans: 37 of 162 
     expect(pageTitle('Approvals · Octans', 'https://x.example.com/approvals/5ca03fe1-44d8-4c07-ac03-2d5ae7c9fd55')).toBe('Approvals · Octans');
     expect(pageTitle('OctansCare Chiro', 'https://x.example.com/')).toBe('OctansCare Chiro');
     expect(pageTitle('Practice members · Octans', 'https://x.example.com/patients')).toBe('Practice members · Octans');
+  });
+});
+
+describe('what a button did: never one record’s ids or a person’s name (octans 2026-12-11, about 35 rules)', () => {
+  it('a member’s, a run’s and a journey’s ids become <id>', () => {
+    expect(withoutIds('opens the page /patients/5ca03fe1-44d8-4c07-ac03-2d5ae7c9fd55?tab=imaging&formId=f3ace7ba-fc3f-4410-85c5-a167e401641c&open=mxhjqsq0 (“OctansCare Chiro”)')).toBe(
+      'opens the page /patients/<id>?tab=imaging&formId=<id> (“OctansCare Chiro”)',
+    );
+    expect(withoutIds('opens the page /reports/runs/72dbcb0e-2ae0-49e9-b6ec-4609fc9d94ba (“Report run · Octans”)')).toBe('opens the page /reports/runs/<id> (“Report run · Octans”)');
+    expect(withoutIds('opens the pop-up “Audit logJourney — 4d92db52-f3db-474b-b30e-bfebff93d327”')).toBe('opens the pop-up “Audit logJourney — <id>”');
+  });
+  it('a record’s number keeps its kind only', () => {
+    expect(withoutIds('shows “CritiqueSpinal Exam · CRIT-2026-CP1-000001Approval Required”')).toBe('shows “CritiqueSpinal Exam · CRIT-…Approval Required”');
+    expect(withoutIds('RPT-000550 · 11/12/2026')).toBe('RPT-… · 11/12/2026');
+  });
+  it('a page’s own words and short codes stay', () => {
+    for (const s of ['opens the page /reports/care_plan_utilisation', 'ACC45 claims', 'opens the page /roster?tab=leave', 'PS+1 / PS+2 look-ahead', 'GST-registered']) expect(withoutIds(s)).toBe(s);
+  });
+  it('a row’s button named after its person is one line for every row', () => {
+    expect(rowButtonName('Open talha asghar’s profile')).toBe('Open <name>’s profile');
+    expect(rowButtonName("Open Chandler Bing's profile")).toBe('Open <name>’s profile');
+    expect(rowButtonName('Open <name>’s profile')).toBe('Open <name>’s profile');
+    expect(rowButtonName('Add NHI for yohan blake')).toBe('Add NHI for <name>');
+    expect(rowButtonName('Add NHI for <name>')).toBe('Add NHI for <name>');
+    expect(rowButtonName('Copy NHI RRY4703')).toBe('Copy NHI <value>');
+    expect(rowButtonName('Add NHI for Chandler Bing')).toBe('Add NHI for <name>');
+    expect(rowButtonName('Edit mapping — Report of Finding × INTCP')).toBe('Edit mapping — Report of Finding × INTCP');
+    expect(rowButtonName('New Patient Visit stage for PROMIS-29+2 Profile v2.1')).toBe('New Patient Visit stage for PROMIS-29+2 Profile v2.1');
+    expect(rowButtonName('Report of Findings (ROF)')).toBe('Report of Findings (ROF)');
+    expect(rowButtonName('Open notes')).toBe('Open notes');
+    expect(rowButtonName('Edit practice member')).toBe('Edit practice member');
+    expect(rowButtonName('Copy the link')).toBe('Copy the link');
+    expect(rowButtonName('View journey')).toBe('View journey');
   });
 });

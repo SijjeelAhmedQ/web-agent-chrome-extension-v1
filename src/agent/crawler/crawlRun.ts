@@ -14,7 +14,7 @@ import { saveCrawl, type SavedCrawl } from './savedCrawl';
 import { modelHelp, viewLine, type HelpPage, type HelpStep } from './modelHelp';
 import { addProposals, entryKey, hostOf, OWN_RULE, type ProposedEntry } from './merge';
 import { fieldKind, fieldName, noteField, schemasOf } from './formMap';
-import { genericTitle, gibberish, hasScreenWord, rowWords, withoutNames, withoutValues } from './generic';
+import { genericTitle, gibberish, hasScreenWord, rowButtonName, rowWords, withoutIds, withoutNames, withoutValues } from './generic';
 import { budgetFor, pagePrompt, parseWritten, sitePrompt, type PageCapture } from './prompts';
 import { controlNames, dangerOf, fullAccessDanger, isTestContact, mentionsProtected, mergedControls, dummyFor, exampleIn, fieldFormat, formName, isSameScreen, sampleValue, SENDS } from './risk';
 import { isLoginUrl, isLogoutUrl, normalizeUrl, pageOfScreen, pageTitle, sameSite, templateName, templateOf } from './urls';
@@ -2260,7 +2260,7 @@ export class CrawlRun {
     const label = labelOf(el);
     const frame = this.siteWide(label);
     const form = frame ? 'Every page (header and side menu)' : `${this.pageNameOf(capture)} page`;
-    const name = rowOf(el) ? `${label} (in a row of the list)` : label;
+    const name = rowOf(el) ? `${rowButtonName(label)} (in a row of the list)` : label;
     this.notePopupButton(form, name, outcome);
   }
 
@@ -2273,7 +2273,8 @@ export class CrawlRun {
   private notePopupButton(form: string, button: string, outcome: string) {
     const lines = this.popupButtonLines.get(form) ?? new Map<string, string>();
     // A save's whole story (what it refused, each fix, the end) — cut at 400 the end was lost.
-    lines.set(button, outcome.replace(/\s+/g, ' ').slice(0, 1500));
+    // One record's ids (a member's, a run's, a journey's) are not kept: the model would go to that record.
+    lines.set(withoutIds(button), withoutIds(outcome.replace(/\s+/g, ' ')).slice(0, 1500));
     this.popupButtonLines.set(form, lines);
   }
 

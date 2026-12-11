@@ -149,6 +149,32 @@ export function crawlTitle(kind: string, title: string): string {
   return t;
 }
 
+/**
+ * One record's ids out of what a button did: “opens the page /patients/5ca03fe1-…?tab=imaging&formId=f3ace7ba-…&open=mxhjqsq0”
+ * is “/patients/<id>?tab=imaging&formId=<id>”, “Journey — 4d92db52-…” is “Journey — <id>”, “RPT-000550” is “RPT-…”. Seen on
+ * octans (2026-12-11): about 35 button rules held one member's, one run's or one journey's ids — the model went to that
+ * record. Free: code, no model.
+ */
+export function withoutIds(text: string): string {
+  return text
+    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '<id>')
+    .replace(/[&?]open=[a-z0-9]+(?=$|[&\s)”"])/gi, '')
+    // “CRIT-2026-CP1-000001Approval Required”: the number runs into the next word.
+    .replace(/\b([A-Z]{2,5})-(?:\d{4}-[A-Z0-9]+-)?\d{4,}(?!\d)/g, '$1-…');
+}
+
+/**
+ * A list row's button named after its record: “Open talha asghar’s profile” is “Open <name>’s profile”, “Add NHI for
+ * yohan blake” is “Add NHI for <name>”, “Copy NHI RRY4703” is “Copy NHI <value>” — one line for every row, never a
+ * person's name or number.
+ */
+export const rowButtonName = (label: string) =>
+  label
+    .replace(/^(\p{L}+)\s+(?!<name>)(.+?)['’]s\s+(?=\p{L})/u, '$1 <name>’s ')
+    // Only a name: “Report of Finding × INTCP”, “stage for PROMIS-29+2 Profile v2.1” are a row's own words.
+    .replace(/\s(for|of)\s+(?!<name>)(\S.*)$/u, (m, w: string, rest: string) => (nameLike(rest) && !hasScreenWord(rest) ? ` ${w} <name>` : m))
+    .replace(/\s(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{5,}$/, ' <value>');
+
 /** A pop-up's or form's name in a crawl rule's title, made generic (see `crawlTitle`). */
 function crawlForm(form: string, unglue: (s: string) => string): string {
   if (FILE_NAME.test(form)) return DOCUMENT_VIEWER;
