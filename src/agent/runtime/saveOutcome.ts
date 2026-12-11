@@ -39,11 +39,27 @@ export function asksToDo(answer: string): boolean {
   return new RegExp(`\\b(shall|should|do you want( me)? to|would you like( me)? to|can|may|ok to|okay to)\\s+(i\\s+)?(go ahead and\\s+)?${DOES}\\b[^?]{0,80}\\?`).test(a) || /\b(confirm|approve)\b[^?]{0,60}\b(save|saving|send|sending|delete|deleting)\b[^?]{0,40}\?/.test(a);
 }
 
-/** The request itself asks for the save, send or delete (“… and save it”, “send it”, “delete the tag”). */
+/**
+ * A final answer that leaves the save to the user without asking: “The form is filled in — you can now click Save to
+ * finish.”, “The tag has not been saved yet.” Only for the agent's last answer (not for ask_user's questions, where
+ * “… not saved yet — what name should it have?” is a real question).
+ */
+export function leavesSaveToUser(answer: string): boolean {
+  const a = answer.replace(/\*\*/g, '').toLowerCase();
+  return /\b(you can|you may|you just need to|just|now)\s+(now\s+)?(click|press|hit|tap)\s+(on\s+)?(the\s+)?["“]?(save|create|add|submit)\b/.test(a) || /\b(has|have|is|are)\s+not\s+(been\s+)?(saved|created|added|submitted)\s+yet\b/.test(a);
+}
+
+/**
+ * The request itself asks for the save, send or delete (“… and save it”, “send it”, “delete the tag”) — or for a new
+ * record (“add a tag called VIP”, “create an invoice”): adding is saving. Without “add”, the agent filled the form,
+ * asked “Shall I save?” and stopped; the user had to say “and save” every time. A question about adding (“how do I
+ * add …”, “what is required to create …”) asks for nothing to be saved.
+ */
 export function userAskedToDo(request: string): boolean {
-  const r = request.toLowerCase();
-  if (/\b(don'?t|do not|never|without)\s+(\w+\s+){0,2}(save|submit|send|delete)/.test(r)) return false;
-  return /\b(save|submit|send|delete|remove|book|register|publish|post)\b/.test(r);
+  const r = request.toLowerCase().trim();
+  if (/\b(don'?t|do not|never|without)\s+(\w+\s+){0,2}(save|submit|send|delete|add|create)/.test(r)) return false;
+  if (/^(how|what|which|where|why|when|who)\b|\b(how (do|to|can|would|should)|what (is|are|fields are) (needed|required)|steps to|explain|tell me how)\b/.test(r)) return false;
+  return /\b(save|submit|send|delete|remove|book|register|publish|post|add|create)\b/.test(r);
 }
 
 /** Said after an approved save, by its verdict: what was done and what not to do now. */

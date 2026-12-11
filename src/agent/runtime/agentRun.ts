@@ -30,7 +30,7 @@ import { meteredClient } from './costLog';
 import { pageFilledIn, patientFrom, stepFinishes } from './directTask';
 import { cheapestOf, choosePrompt, DEFAULT_PICKABLE_MODELS, kindOfTask, parsePick, pickLabel, withTools } from './modelRoute';
 import { FILL_FORM, fieldCall, fieldGroup, fillFormSchema, fillFormTool, goOnButtons, stopsFilling } from './fillForm';
-import { addsRecord, afterSave, asksForOne, asksToDo, saveVerdict, userAskedToDo } from './saveOutcome';
+import { addsRecord, afterSave, asksForOne, asksToDo, leavesSaveToUser, saveVerdict, userAskedToDo } from './saveOutcome';
 import { cleanAnswer } from './cleanAnswer';
 import { changedSomething, namedIn, nearlyNamed, pageState, undoTool, wrongRowClick, type ClickRecord } from './clickGuard';
 
@@ -652,7 +652,7 @@ export class AgentRun {
         // Asking in words whether to save, when the user asked for the save: the approval asks them, once. Told twice,
         // the user said “yes” in the chat and then approved the same save again (the site's knowledge said to confirm
         // first, and the model took that for a question in the chat). Not shown: the model makes the call.
-        if (!askedToActAgain && asksToDo(answer) && userAskedToDo(request) && byName.has('click')) {
+        if (!askedToActAgain && (asksToDo(answer) || leavesSaveToUser(answer)) && userAskedToDo(request) && byName.has('click')) {
           askedToActAgain = true;
           messages.push({ role: 'assistant', content: answer });
           messages.push({ role: 'user', content: `${NOT_FINISHED_PROMPT} don't ask in the chat — the user already asked for this in the request. Your call to press it shows them an approval, which is their confirmation. Make the call now.` });

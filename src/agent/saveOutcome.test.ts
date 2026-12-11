@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addsRecord, afterSave, asksForOne, asksToDo, saveVerdict, userAskedToDo } from './runtime/saveOutcome';
+import { addsRecord, afterSave, asksForOne, asksToDo, leavesSaveToUser, saveVerdict, userAskedToDo } from './runtime/saveOutcome';
 
 const HANA =
   'Add a new practice member and save it. Open the Add practice member form and fill these fields: First Name "Hana", Date of Birth "14/03/1988", Mobile number "21 555 0142", Preferred contact "SMS" and "Email" (both), NHI Number "ZHW1374", House No. "12", Postal Code "1011". Then save it and check it was saved.';
@@ -54,5 +54,24 @@ describe('asking in the chat what the user asked for', () => {
     expect(asksToDo('The form is saved.')).toBe(false);
     expect(userAskedToDo('Fill First Name "Token". Do not save it.')).toBe(false);
     expect(userAskedToDo('Open practice members')).toBe(false);
+  });
+
+  it('adding is saving: “add a tag” needs no “and save”', () => {
+    expect(userAskedToDo('Add a tag called VIP')).toBe(true);
+    expect(userAskedToDo('create a new invoice for the walk-in')).toBe(true);
+    expect(userAskedToDo('can you add a holiday on 25 December?')).toBe(true);
+    // A question about adding, or a request not to save: nothing to save.
+    expect(userAskedToDo('How do I add a tag?')).toBe(false);
+    expect(userAskedToDo('What fields are required to create a practice member?')).toBe(false);
+    expect(userAskedToDo('Fill in the new tag form but do not add it')).toBe(false);
+  });
+
+  it('catches the save left to the user without a question', () => {
+    expect(leavesSaveToUser('The form is filled in. You can now click Save to finish.')).toBe(true);
+    expect(leavesSaveToUser('All fields are set; just press "Create" to add the tag.')).toBe(true);
+    expect(leavesSaveToUser('The tag has not been saved yet.')).toBe(true);
+    // ask_user's real question stays a question.
+    expect(asksToDo('The tag has not been saved yet — what name should it have?')).toBe(false);
+    expect(leavesSaveToUser('The tag "VIP" was added and shows in the list.')).toBe(false);
   });
 });
