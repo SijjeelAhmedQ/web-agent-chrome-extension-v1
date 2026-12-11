@@ -2,7 +2,7 @@ import { Button } from 'antd';
 import { ArrowLeft, CheckCircle2, CircleHelp, FlaskConical, Loader2, MinusCircle, Wrench, XCircle } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { useStore } from 'react-redux';
-import { checkRequest, CHECK_SIZE, fixRequest, joinChecks, knowledgeScore, parseFixed, parseVerdict, pickForCheck } from '@/agent/crawler/knowledgeCheck';
+import { checkRequest, CHECK_SIZE, fixRequest, joinChecks, knowledgeScore, parseFixed, parseVerdict, pickForCheck, tidyFixed } from '@/agent/crawler/knowledgeCheck';
 import { knowledgeBaseFor } from '@/agent/crawler/merge';
 import { AgentRun } from '@/agent/runtime/agentRun';
 import type { KnowledgeBase, KnowledgeCheckItem } from '@/shared/types/config';
@@ -116,10 +116,14 @@ export function KnowledgeCheckView({ tab, onBack }: { tab: ActiveTab; onBack: ()
     const found = task?.status === 'done' ? ([task.result ?? '', ...texts.reverse()].map(parseFixed).find(Boolean) ?? null) : null;
     // Its title written again as the first line (“New tag — what its buttons do”): not part of the text.
     const bare = (s: string) => s.replace(/^#+\s*/, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().toLowerCase();
-    const text = found && bare(found.split('\n')[0]) === bare(entry.title) ? found.split('\n').slice(1).join('\n').trim() : found;
+    const written = found && bare(found.split('\n')[0]) === bare(entry.title) ? found.split('\n').slice(1).join('\n').trim() : found;
+    // The live data the fix brought in (names, record numbers, counts) taken out; a workflow without its steps refused.
+    const tidy = written ? tidyFixed(written, entry) : null;
+    const text = tidy && 'text' in tidy ? tidy.text : null;
     const now = latest();
     if (!text || !now) {
-      setRow(r.entryId, { state: 'done', note: `${r.note} — could not fix it: ${task?.error || 'no corrected entry came back'}.` });
+      const why = tidy && 'reject' in tidy ? tidy.reject : task?.error || 'no corrected entry came back';
+      setRow(r.entryId, { state: 'done', note: `${r.note} — could not fix it: ${why}.` });
       return false;
     }
     const changed = text.trim() !== entry.content.trim();

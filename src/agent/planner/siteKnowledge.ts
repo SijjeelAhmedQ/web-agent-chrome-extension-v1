@@ -151,7 +151,13 @@ export function pageEntriesAt(profiles: SiteProfile[], url: string): KnowledgeEn
 }
 
 /** The head of a page's knowledge, added to the step that opened that page. */
-export const PAGE_KNOWLEDGE = '(What the user taught you about this page — follow it:)';
+export const PAGE_KNOWLEDGE = '(Automatic note, not a new message from the user: what the site’s knowledge says about the page you just opened — use it:)';
+/**
+ * Closes the page notes (and a form's map) that come mid-task as a message of their own: a small model read one as a
+ * new request — “I'm not sure what you want from this message”, “the message now contains a description of a
+ * different page” — and dropped its task (3 of 30 knowledge checks on octans).
+ */
+export const NOTE_END = '(End of the automatic note. It is not a request: carry on with the task you were given.)';
 
 export const activeKnowledge = (profiles: SiteProfile[]) => profiles.flatMap((p) => p.knowledge.filter((k) => k.enabled && (k.title.trim() || k.content.trim())));
 

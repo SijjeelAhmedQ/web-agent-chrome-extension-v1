@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkRequest, isCheckRequest, joinChecks, knowledgeScore, parseVerdict, pickForCheck } from './crawler/knowledgeCheck';
+import { checkRequest, isCheckRequest, joinChecks, knowledgeScore, parseVerdict, pickForCheck, tidyFixed } from './crawler/knowledgeCheck';
 import { pagePrompt } from './crawler/prompts';
 import type { KnowledgeEntry, KnowledgeKind } from '@/shared/types/config';
 
@@ -58,8 +58,46 @@ describe('knowledge check', () => {
       'the entry\'s "ACC list status" column is labelled "ACC list" on the live page, and I did not open the Add/Edit form to confirm the Default side dropdown',
       'the "Add listing" text box and button, which the entry describes in the X-ray Listings section, were not found on the page when I looked.',
       'Step 2 says to click the report name, but the name is not a control; the "Run report" link in its row is what opens the report page.',
+      // Said on octans 2026-12-11 — both were turned into correct before.
+      'The "Resource & diary" menu group step does not match the live menu; the /diary address and the Diary link are correct, but I could not confirm reading or opening appointments.',
+      'the side menu group is "Insurance", not "Clinical"; the ACC45 claims link and its address exist as described, but I did not open a claim.',
+      'The "Filter by status" control is not a separate dropdown labelled that way; the status filter is the "Any status" control, and the drawer\'s sections and buttons were not checked.',
+      'the page, address and filters match, but the entry\'s "Analytics", "Reports" and icon buttons are not on the page; the drawer was not checked.',
     ])
       expect(parseVerdict(`VERDICT: PARTLY — ${n}`).verdict).toBe('partly');
+  });
+
+  it('takes the live data a fix brought in out of the corrected entry — never what the entry already had', () => {
+    const page = (content: string) => ({ kind: 'page' as const, content });
+    // Said by Fix all on octans 2026-12-11.
+    const t = (text: string, old: string) => {
+      const r = tidyFixed(text, page(old));
+      return 'text' in r ? r.text : r.reject;
+    };
+    expect(t('- "Practitioner" * (required): a dropdown. options: Jesse Cleave, Kamal Merai, Testing Provider, Anna Smith', '- "Practitioner" (required)')).toBe(
+      `- "Practitioner" * (required): a dropdown. options: the practice's people (names are live data, not listed).`,
+    );
+    expect(t('The list holds about 33 staff, for example Bessie Swinney · Intern, Brian Dooley · Director, Hannah Gaskin · Manager and Todd Keenan · Intern.', '')).toContain('names are live data');
+    // The site's own choices in Title Case are not people.
+    expect(t('- "Category filter" (dropdown) — options: Case Approval Room, Chiropractic Equipment, Rooms, Test User.', '')).toContain('Case Approval Room');
+    expect(t('open the saved run (for example RPT-000554).', 'open the saved run (e.g. RPT-000432).')).toBe('open the saved run (for example RPT-…).');
+    expect(t('Shows the item codes as a table (37 item codes, grouped by state)', 'Shows the item codes as a table (36 item codes, grouped by state)')).toBe('Shows the item codes as a table (item codes, grouped by state)');
+    // What the entry already said, and UI labels, stay.
+    expect(t('Status options: Awaiting report, Reported, Cancelled, All', '')).toBe('Status options: Awaiting report, Reported, Cancelled, All');
+    expect(t('options: Jesse Cleave, Kamal Merai, Anna Smith', 'options: Jesse Cleave, Kamal Merai, Anna Smith')).toBe('options: Jesse Cleave, Kamal Merai, Anna Smith');
+    expect(t('"Rows per page": 10 per page, 25 per page, 50 per page', '"Rows per page": 10 per page')).toBe('"Rows per page": 10 per page, 25 per page, 50 per page');
+    // A menu group of the entry denied: refused (octans 2026-12-11 — Document outbox is under Insurance).
+    expect(
+      tidyFixed('1. Open the side menu and click "Document outbox" (address /acc/outbox). It sits in the menu with "ACC45 claims", not under an "Insurance" group.\n2. Select the tab.', {
+        kind: 'workflow',
+        content: '1. Open the side menu group "Insurance".\n2. Click "Document outbox" (address /acc/outbox).',
+      }),
+    ).toHaveProperty('reject');
+    // A path moved to a group it was seen under: used.
+    expect(tidyFixed('Side menu: "Care" › "Practice members". Address: /patients', { kind: 'navigation', content: 'Side menu: "Overview" › "Practice members". Address: /patients' })).toHaveProperty('text');
+    // A workflow written as a description: refused.
+    expect(tidyFixed('The Practice members link is in the Care group. It opens the list.', { kind: 'workflow', content: '1. Open Care.\n2. Click "Practice members".' })).toHaveProperty('reject');
+    expect(tidyFixed('1. Open Care.\n2. Click "Practice members".\n3. Search.', { kind: 'workflow', content: '1. Open Care.\n2. Click it.' })).toHaveProperty('text');
   });
 
   it('scores over every entry checked, newest verdict each', () => {

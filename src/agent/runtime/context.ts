@@ -11,7 +11,7 @@ const PLACEHOLDER = '[Earlier page snapshot removed — its element ids are no l
 export const FIRST_PAGE = '(The page as the task starts — read for you, as read_page would; its ids are valid:)';
 /** The head of the checklist as it is now — a message of the runtime's, added when it changes. */
 export const CHECKLIST_HEAD = '(Where you are)';
-const RUNTIME_PROMPT = /^(\(Where you are\)|Before you finish|Not finished yet:|Your last reply was cut off|You have not finished the task yet|Decision \(from|\(The page as the task starts|\(Patient open in the consult|\(For this task — what the user taught you|\(What the user taught you about this page|\(You have repeated steps that were refused)/;
+const RUNTIME_PROMPT = /^(\(Where you are\)|Before you finish|Not finished yet:|Your last reply was cut off|You have not finished the task yet|Decision \(from|\(The page as the task starts|\(Patient open in the consult|\(For this task — what the user taught you|\(What the user taught you about this page|\(Automatic note, not a new message|\(You have repeated steps that were refused)/;
 /** The message with the task's site knowledge and tab (see buildTaskContext): the instructions, never cut. */
 const isTaskContext = (m: ChatMessage) => m.role === 'user' && m.content.startsWith('(For this task — what the user taught you');
 

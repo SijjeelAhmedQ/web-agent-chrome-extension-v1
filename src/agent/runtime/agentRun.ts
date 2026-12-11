@@ -18,7 +18,7 @@ import { formatDialogs } from '../tools/format';
 import { DEFAULT_CONTEXT_WINDOW } from '../llm/ollama';
 import type { ChatMessage, ToolCall } from '../llm/types';
 import { buildSystemPrompt, buildTaskContext, TASK_CONTEXT } from '../planner/systemPrompt';
-import { activeKnowledge, formatEntry, knowledgeBudget, knowledgeSection, PAGE_KNOWLEDGE, pageEntriesAt, partForHere } from '../planner/siteKnowledge';
+import { activeKnowledge, formatEntry, knowledgeBudget, knowledgeSection, NOTE_END, PAGE_KNOWLEDGE, pageEntriesAt, partForHere } from '../planner/siteKnowledge';
 import { buildToolset, sitesFor, toolSpecs } from '../tools/registry';
 import { ElementMemory, type AgentTool, type ApprovalRequest, type ToolContext, type ToolOutcome } from '../tools/types';
 import { APPROVED_DONE, budgetFor, CHECKLIST_HEAD, clipToolOutput, compactMessages, DATA_TOOLS, dropEarlierPages, forTheWriter, estimateTokens, FIRST_PAGE, isFullRead, isPageRead, PAGE_AFTER, pageIn, retireEarlierPages } from './context';
@@ -841,7 +841,7 @@ export class AgentRun {
     const text = fresh.map(formatEntry).join('\n\n');
     this.pageKnowledge += `\n${text}`;
     this.knowledgeText += `\n${text}`;
-    return `${PAGE_KNOWLEDGE}\n${text}`;
+    return `${PAGE_KNOWLEDGE}\n${text}\n${NOTE_END}`;
   }
 
   /** Forms whose map was given in this task (by name). */
@@ -863,7 +863,7 @@ export class AgentRun {
     for (const f of maps) this.formsGiven.add(f.name);
     const text = maps.map((f) => formText(f)).join('\n\n');
     this.pageKnowledge += `\n${text}`;
-    return text;
+    return `(Automatic note, not a new message from the user.)\n${text}\n${NOTE_END}`;
   }
 
   /**
