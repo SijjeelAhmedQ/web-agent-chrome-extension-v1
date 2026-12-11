@@ -264,6 +264,7 @@ export function KnowledgeBaseDetailPage() {
           { key: 'entries', label: `Knowledge (${kb.entries.length})`, children: <EntriesTab kb={kb} canEdit={canEdit} /> },
           ...(canEdit ? [{ key: 'never', label: `Never click (${kb.neverClick.length})`, children: <NeverTab kb={kb} update={update} /> }] : []),
           { key: 'pages', label: `Pages (${kb.pages.length})`, children: <PagesTab kb={kb} /> },
+          { key: 'forms', label: `Forms (${kb.forms?.length ?? 0})`, children: <FormsTab kb={kb} canEdit={canEdit} update={update} /> },
           ...(canEdit ? [{ key: 'settings', label: 'Settings', children: <SettingsTab kb={kb} update={update} /> }] : []),
         ]}
       />
@@ -371,6 +372,56 @@ function PagesTab({ kb }: { kb: KnowledgeBase }) {
           </span>
         </div>
       ))}
+    </FitList>
+  );
+}
+
+/**
+ * The forms a crawl mapped (required fields, choices, formats) — given to the agent when one opens. A map that is not
+ * a form of the site (a grid cell's pop-up named after its row and column, “Adjustment × Receptionist Test”) can be
+ * deleted here; the next crawl maps it again if it is one.
+ */
+function FormsTab({ kb, canEdit, update }: { kb: KnowledgeBase; canEdit: boolean; update: (p: Partial<KnowledgeBase>) => void }) {
+  const { modal } = App.useApp();
+  const forms = kb.forms ?? [];
+  if (!forms.length) return <EmptyBlock icon={<BookOpen size={22} />} title="No forms yet" text="The forms a crawl maps — their required fields, choices and formats — are listed here." />;
+  return (
+    <FitList className="list-card" label="Forms" estimate={52}>
+      {forms.map((f) => {
+        const required = f.fields.filter((x) => x.required).length;
+        return (
+          <div key={f.name} className="list-row">
+            <span className="list-main">
+              <span className="list-title">{f.name}</span>
+              <span className="list-desc">
+                {f.fields.length} fields, {required} required{f.tabs?.length ? ` · tabs: ${f.tabs.join(', ')}` : ''}
+              </span>
+            </span>
+            {canEdit && (
+              <span className="list-side">
+                <Button
+                  size="small"
+                  danger
+                  type="text"
+                  icon={<Trash2 size={14} />}
+                  aria-label={`Delete the form “${f.name}”`}
+                  onClick={() =>
+                    modal.confirm({
+                      title: `Delete the form “${f.name}”?`,
+                      content: 'The agent no longer gets its map when it opens. A crawl maps it again if it is a form of the site.',
+                      okText: 'Delete',
+                      okButtonProps: { danger: true },
+                      onOk: () => update({ forms: (kb.forms ?? []).filter((x) => x.name !== f.name), updatedAt: Date.now() }),
+                    })
+                  }
+                >
+                  Delete
+                </Button>
+              </span>
+            )}
+          </div>
+        );
+      })}
     </FitList>
   );
 }

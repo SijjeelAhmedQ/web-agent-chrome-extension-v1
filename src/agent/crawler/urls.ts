@@ -94,3 +94,44 @@ function safePath(url: string): string {
     return url;
   }
 }
+
+/**
+ * A page's title for the knowledge. A record's page whose tab title is only the app's name (“OctansCare Chiro” — 37 of
+ * octans' 162 pages, every tab of a practice member's record, while the others read “Approvals · Octans”) is named
+ * by its address instead: “Patients — a record, X-ray requests tab”. Otherwise they all became one “OctansCare Chiro
+ * page” and its pop-ups “OctansCare Chiro — a record's pop-up”.
+ */
+export function pageTitle(title: string, url: string): string {
+  const whole = title.replace(/\s+/g, ' ').trim();
+  // A screen of the page (“OctansCare Chiro › Add tags”): the page's part named, the screen's kept.
+  const [t, ...screen] = whole.split(' › ');
+  const after = screen.length ? ` › ${screen.join(' › ')}` : '';
+  const template = templateOf(url);
+  // Only a record's page (an id in its address) with a title that names nothing but the app (no “ · ”, “ | ”, “ – ”).
+  if (!template.split(/[?#]/)[0].includes(':') || /\s[·|–—-]\s/.test(t)) return whole;
+  const tab = (() => {
+    try {
+      return new URL(url).searchParams.get('tab') ?? '';
+    } catch {
+      return '';
+    }
+  })();
+  const tabName = tab
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/[-_]+/g, ' ')
+    .toLowerCase()
+    .replace(/\bxray\b/g, 'X-ray')
+    .replace(/\bacc\b/g, 'ACC')
+    .trim();
+  return `${templateName(template)} — a record${tabName ? `, ${tabName[0].toUpperCase()}${tabName.slice(1)} tab` : ''}${after}`;
+}
+
+export function templateName(template: string): string {
+  const words = template
+    .split(/[?#]/)[0]
+    .split('/')
+    .filter((p) => p && !p.startsWith(':') && !/\d/.test(p))
+    .pop();
+  const name = (words ?? 'Page').replace(/[-_]+/g, ' ').trim();
+  return name ? name[0].toUpperCase() + name.slice(1) : 'Page';
+}

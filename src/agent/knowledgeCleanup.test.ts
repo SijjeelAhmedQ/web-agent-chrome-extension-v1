@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { cleanByCode, cleanWithModel, requiredTitle, withoutGibberish } from './crawler/cleanup';
-import { recordNameOf, requiredFieldsText, templateName } from './crawler/crawlRun';
-import { genericTitle, gibberish, withoutValues } from './crawler/generic';
+import { pageTitle, recordNameOf, requiredFieldsText, templateName } from './crawler/crawlRun';
+import { crawlTitle, genericTitle, gibberish, withoutValues } from './crawler/generic';
 import { addProposals, joinContent, MAX_ENTRY } from './crawler/merge';
 import type { KnowledgeEntry } from '@/shared/types/config';
 import type { ChatRequest, LlmClient } from './llm/types';
@@ -209,5 +209,61 @@ describe('names in what a form said', () => {
   it('knows a lower-case name after a dash', () => {
     expect(genericTitle('Audit — john roe')).toBe('Audit');
     expect(genericTitle('Edit — unsaved changes')).toBe('Edit — unsaved changes');
+  });
+});
+
+describe('crawl titles: the kind of screen, never one record (octans 2026-12-11, 25 deleted by hand)', () => {
+  it('gives every file one viewer rule', () => {
+    for (const f of ['FSMITH v1.pdf', 'Statement ( December ).pdf', 'Informed Consent (IC-ROF) v1.pdf', 'Chiropractic Narrative Report v3.pdf'])
+      expect(crawlTitle('rule', `${f} — what its buttons do`)).toBe("A document's viewer — what its buttons do");
+  });
+  it('takes a count or a status glued to the name out', () => {
+    expect(crawlTitle('rule', 'Appointments Calendar7 total — what its buttons do')).toBe('Appointments Calendar — what its buttons do');
+    expect(crawlTitle('rule', 'Initial ROF #1Approved — what its buttons do')).toBe('Initial ROF — what its buttons do');
+  });
+  it('names a record’s page by its kind', () => {
+    expect(crawlTitle('page', 'RPT-000432 · Pre-Shift Appointment Report page')).toBe("Pre-Shift Appointment Report — a record's page");
+    expect(crawlTitle('page', 'sajeel ahmad page')).toBe('A record page');
+    expect(crawlTitle('navigation', 'Reach sajeel ahmad record page')).toBe('Reach a record page');
+  });
+  it('makes the testers’ records and cut titles a record’s pop-up', () => {
+    for (const f of ['Test', 'Demo Online Member', 'Tablet — the practice member', 'SAM clean-up)']) expect(crawlTitle('rule', `${f} — field formats`)).toBe("A record's pop-up — field formats");
+  });
+  it('leaves the site’s own names as they are', () => {
+    for (const [kind, t] of [
+      ['page', 'Attendance People page'],
+      ['navigation', 'Reach Attendance Terminals page'],
+      ['page', '#12 Care Plan Utilisation Report page'],
+      ['page', 'ACC45 claims page'],
+      ['rule', 'Edit practice member — what its buttons do'],
+      ['rule', 'New invoice — required fields'],
+      ['rule', 'Report of Findings (ROF) form — field formats'],
+      ['workflow', 'Run a report'],
+      ['navigation', 'How to reach the Practice members page'],
+    ])
+      expect(crawlTitle(kind, t)).toBe(t);
+  });
+  it('joins the files into one entry as the crawl proposes them, the file’s name out of the text', () => {
+    const p = addProposals([], [
+      { kind: 'rule', title: 'FSMITH v1.pdf — what its buttons do', content: 'What each button of “FSMITH v1.pdf” did:\n- “Print”: opens print', source: 'x' },
+      { kind: 'rule', title: 'Statement ( December ).pdf — what its buttons do', content: 'What each button of “Statement ( December ).pdf” did:\n- “Download”: no change', source: 'x' },
+    ]);
+    expect(p.map((e) => e.title)).toEqual(["A document's viewer — what its buttons do"]);
+    expect(p[0].content).not.toMatch(/FSMITH|Statement/);
+  });
+});
+
+describe('a record page whose title is only the app’s name (octans: 37 of 162 pages were “OctansCare Chiro”)', () => {
+  const u = 'https://x.example.com/patients/5ca03fe1-44d8-4c07-ac03-2d5ae7c9fd55';
+  it('is named by its address and tab', () => {
+    expect(pageTitle('OctansCare Chiro', u)).toBe('Patients — a record');
+    expect(pageTitle('OctansCare Chiro', `${u}?tab=xrayRequests`)).toBe('Patients — a record, X-ray requests tab');
+    expect(pageTitle('OctansCare Chiro', `${u}?tab=caseNarrative&appointmentId=8acc`)).toBe('Patients — a record, Case narrative tab');
+    expect(pageTitle('OctansCare Chiro › Add tags', u)).toBe('Patients — a record › Add tags');
+  });
+  it('keeps a title that names the page, and a page without an id', () => {
+    expect(pageTitle('Approvals · Octans', 'https://x.example.com/approvals/5ca03fe1-44d8-4c07-ac03-2d5ae7c9fd55')).toBe('Approvals · Octans');
+    expect(pageTitle('OctansCare Chiro', 'https://x.example.com/')).toBe('OctansCare Chiro');
+    expect(pageTitle('Practice members · Octans', 'https://x.example.com/patients')).toBe('Practice members · Octans');
   });
 });

@@ -17,7 +17,8 @@ import { fieldKind, fieldName, noteField, schemasOf } from './formMap';
 import { genericTitle, gibberish, hasScreenWord, rowWords, withoutNames, withoutValues } from './generic';
 import { budgetFor, pagePrompt, parseWritten, sitePrompt, type PageCapture } from './prompts';
 import { controlNames, dangerOf, fullAccessDanger, isTestContact, mentionsProtected, mergedControls, dummyFor, exampleIn, fieldFormat, formName, isSameScreen, sampleValue, SENDS } from './risk';
-import { isLoginUrl, isLogoutUrl, normalizeUrl, pageOfScreen, sameSite, templateOf } from './urls';
+import { isLoginUrl, isLogoutUrl, normalizeUrl, pageOfScreen, pageTitle, sameSite, templateName, templateOf } from './urls';
+export { pageTitle, templateName };
 
 /**
  * The Knowledge Gather Agent: explores one website in the user's own tab — in front of them — and writes its
@@ -308,16 +309,6 @@ export const isFileUrl = (url: string) =>
   /^chrome-extension:\/\/mhjfbmdgcfjbbpaeojofohoefgiehjai\//i.test(url.trim());
 
 /** A page's kind from its address pattern: “/practice-members/:id” → “Practice members”. */
-export function templateName(template: string): string {
-  const words = template
-    .split(/[?#]/)[0]
-    .split('/')
-    .filter((p) => p && !p.startsWith(':') && !/\d/.test(p))
-    .pop();
-  const name = (words ?? 'Page').replace(/[-_]+/g, ' ').trim();
-  return name ? name[0].toUpperCase() + name.slice(1) : 'Page';
-}
-
 /**
  * Another value in the same shape — letters stay letters (upper or lower), digits stay digits, the rest stays — for a
  * value the form says is taken (“ABC1235” → “QZK4821”). I and O are left out (codes often do not use them).
@@ -1184,7 +1175,7 @@ export class CrawlRun {
     const controls = snap.elements.slice(0, MAX_CONTROLS).map(controlLine).filter(Boolean);
     return {
       url,
-      title: snap.title,
+      title: pageTitle(snap.title, url),
       template: templateOf(url) + (screenOf ? `#screen:${from?.via ?? ''}` : ''),
       ...(from ? { from } : {}),
       ...(screenOf ? { screenOf } : {}),
@@ -2015,7 +2006,7 @@ export class CrawlRun {
       }
       const btn = open.inside.elements.find((e) => popupHas(open.top, e) && e.role === button.role && labelOf(e) === labelOf(button)) ?? button;
       // Saved once already (refused): this is another try, with another choice on the page.
-      this.savedForms.delete(`${open.top.title}|save|${btn.name.trim().toLowerCase()}`);
+      this.savedForms.delete(this.saveKey(open.top.title, capture, `save|${btn.name.trim().toLowerCase()}`));
       const again = await this.trySave(open.top, open.inside, capture, btn);
       const end = (again ?? '').replace(/^Saving “[^”]*”[^:]*: /, '');
       tries.push(`with “${chose.selected}” chosen in the page's “${name}”: ${end}`);
@@ -2335,6 +2326,15 @@ export class CrawlRun {
   }
 
   /** A form's name for the knowledge: the pop-up's own name without the record it was opened for, else the page's. */
+  /**
+   * A save tried once per form, not once per record: by the form's generic name. Service mapping's grid opens a pop-up
+   * per cell (“Adjustment × Receptionist Test 2”, “External X-ray × Receptionist Test 2” …); keyed by each title, every
+   * cell was saved again and refused by the server each time — model steps for nothing (octans update crawl, 2026-12-10).
+   */
+  private saveKey(popup: string, capture: PageCapture, what: string): string {
+    return `${this.formOf(popup, capture)}|${what}`;
+  }
+
   private formOf(popup: string | undefined, capture: PageCapture): string {
     const page = this.pageNameOf(capture);
     if (!popup || popup === UNTITLED) return page;
@@ -2484,10 +2484,12 @@ export class CrawlRun {
     // A test site: the user said save everything (trySave checks the user's own account and real addresses).
     if (this.full) return true;
     if (!top.title || EDIT_FORM.test(top.title) || REAL_EFFECT_FORM.test(`${top.title} ${top.text ?? ''}`.slice(0, 300)) || this.s.unattended) return false;
-    const known = this.saveAnswers.get(top.title);
+    // Once per form, not per record it was opened for (each cell of a grid is the same form).
+    const form = this.formOf(top.title, capture);
+    const known = this.saveAnswers.get(form);
     if (known !== undefined) return known;
     const answer = await this.ask({ kind: 'approval', name: buttonName, why: 'saves this form — empty first, then with test values — to learn which fields it requires and the messages it shows (test sites only)', page: top.title || capture.title });
-    this.saveAnswers.set(top.title, answer === 'allow');
+    this.saveAnswers.set(form, answer === 'allow');
     return answer === 'allow';
   }
 
@@ -2501,7 +2503,7 @@ export class CrawlRun {
     if (filled >= 3) return false;
     const button = saveButtonIn(top, inside);
     if (!button) return false;
-    const key = `${top.title}|empty`;
+    const key = this.saveKey(top.title, capture, 'empty');
     if (this.savedForms.has(key)) return false;
     this.savedForms.add(key);
     if (!(await this.mayTrySaving(top, button.name, capture))) return false;
@@ -2567,7 +2569,7 @@ export class CrawlRun {
     const saveButton = (snap: PageSnapshot | null) => saveButtonIn(top, snap ?? inside);
     let button = chosen ?? saveButton(inside);
     if (!button) return null;
-    const key = `${top.title}|save${chosen ? `|${chosen.name.trim().toLowerCase()}` : ''}`;
+    const key = this.saveKey(top.title, capture, `save${chosen ? `|${chosen.name.trim().toLowerCase()}` : ''}`);
     if (this.savedForms.has(key)) return null;
     this.savedForms.add(key);
     if (!(await this.mayTrySaving(top, button.name, capture))) return null;

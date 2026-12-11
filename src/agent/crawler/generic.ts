@@ -103,6 +103,66 @@ export function genericTitle(title: string, ctx: GenericContext = {}): string {
   return t === original ? original : t;
 }
 
+/** A crawl rule's own title: “<form> — what its buttons do / field formats / required fields”. */
+const OWN_RULE_TITLE = /^(.*?)\s[—-]\s(what its buttons do|field formats|required fields)\s*$/i;
+/** A file opened in a viewer: “FSMITH v1.pdf”, “Statement ( December ).pdf”. */
+const FILE_NAME = /\.(pdf|docx?|xlsx?|csv|png|jpe?g|gif|txt|rtf)\)?\s*$/i;
+/** The viewer's name for every file: one rule, not one per file. */
+export const DOCUMENT_VIEWER = "A document's viewer";
+
+/**
+ * A crawl entry's title as the knowledge keeps it — the kind of screen, never one record of it. What `genericTitle`
+ * leaves through, seen on octans (2026-12-11, 25 entries deleted by hand): a file's name (“FSMITH v1.pdf — what its
+ * buttons do”, 12 of them), a count or status glued to the name (“Appointments Calendar7 total”, “Initial ROF
+ * #1Approved”), a record's number first (“RPT-000432 · Pre-Shift Appointment Report page”), a person as a page
+ * (“sajeel ahmad page”), the testers' own records (“Test”, “Demo Online Member”, “Tablet — the practice member”) and a
+ * title cut short (“SAM clean-up)”). Free: code, no model.
+ */
+export function crawlTitle(kind: string, title: string): string {
+  let t = title.replace(/\s+/g, ' ').trim();
+  if (!t) return t;
+  // A count or a status glued to the name: “Calendar7 total”, “#1Approved”.
+  const unglue = (s: string) =>
+    tidy(
+      s
+        .replace(/(?<=\p{L})\d+\s+total\b/gu, ' ')
+        .replace(/\s\d+\s+total\b/g, ' ')
+        .replace(/\s?#\d+\p{Lu}\p{Ll}+\b/gu, ' '),
+    );
+  const own = t.match(OWN_RULE_TITLE);
+  if (own) {
+    const form = own[1].trim();
+    return `${crawlForm(form, unglue)} — ${own[2].toLowerCase()}`;
+  }
+  t = unglue(t);
+  // A record's number first: “RPT-000432 · Pre-Shift Appointment Report page” — one run, not the report's page.
+  const numbered = t.match(/^[A-Z]{2,6}-\d{3,}\s*[·—:–-]\s*(.+)$/);
+  if (numbered) return `${numbered[1].replace(/\s+page$/i, '')} — a record's page`;
+  // A person as a page: “sajeel ahmad page”, “Reach sajeel ahmad record page”.
+  if (kind === 'page' || kind === 'navigation') {
+    const m = t.match(/^((?:how to )?(?:reach|open|go to|get to)\s+(?:the\s+)?)?(.+?)(\s+record)?(\s+page)?$/i);
+    const core = m?.[2] ?? '';
+    // Only a name in small letters, as a record's heading gives it: two capitalised words are as often a page's own
+    // name (“Attendance People”, “Attendance Terminals” — kept).
+    if (core && core.split(' ').length <= 3 && core.split(' ').every((w) => /^\p{Ll}/u.test(w)) && nameLike(core) && !hasScreenWord(core)) return `${m?.[1] ? 'Reach a' : 'A'} record page`;
+  }
+  return t;
+}
+
+/** A pop-up's or form's name in a crawl rule's title, made generic (see `crawlTitle`). */
+function crawlForm(form: string, unglue: (s: string) => string): string {
+  if (FILE_NAME.test(form)) return DOCUMENT_VIEWER;
+  // Cut short: “SAM clean-up)” — more closing than opening brackets is the tail of a record's text.
+  if ((form.match(/\)/g) ?? []).length > (form.match(/\(/g) ?? []).length) return "A record's pop-up";
+  const parts = form.split(/\s+[—–·]\s+/);
+  // “Tablet — the practice member”: the crawl already put the record's kind in for its name — a record's pop-up.
+  if (parts.length > 1 && parts.slice(1).some((p) => /^the\s+(?:[\p{L}]+\s+)?(member|record|patient|client|person)$/iu.test(p))) return "A record's pop-up";
+  // The testers' own records: “Test”, “Demo Online Member”.
+  if (/^(test|demo\b.*)$/i.test(form)) return "A record's pop-up";
+  const out = unglue(form);
+  return out || form;
+}
+
 /** Words that read as a person's or a record's name: two to four capitalised words, or the list's own row words. */
 function nameLike(s: string, recordWords?: Set<string>): boolean {
   const words = s.split(/\s+/).filter(Boolean);

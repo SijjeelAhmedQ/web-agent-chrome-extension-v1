@@ -18,6 +18,7 @@ export interface ProposedEntry {
 }
 
 import { entryKey, normTitle, withoutDuplicates } from '@/shared/utils/knowledgeKeys';
+import { crawlTitle, DOCUMENT_VIEWER } from './generic';
 export { entryKey, withoutDuplicates };
 
 /** The gathered knowledge base for this address, if there is one that is on. */
@@ -87,8 +88,13 @@ export const MODEL_REQUIREMENTS = /\brequirements?\b|\brequired fields?\b/i;
 export function addProposals(list: ProposedEntry[], incoming: Omit<ProposedEntry, 'id' | 'selected' | 'update'>[], existing: KnowledgeEntry[] = []): ProposedEntry[] {
   const out = [...list];
   const have = new Set(existing.map((e) => entryKey(e.kind, e.title)));
-  for (const raw of incoming) {
-    if (!raw.title.trim() || !raw.content.trim()) continue;
+  for (const given of incoming) {
+    if (!given.title.trim() || !given.content.trim()) continue;
+    // The kind of screen, never one record of it: a file's name, a count glued on, a record's number, a person, the
+    // testers' own records — one entry for all of them, not one per record (generic.ts `crawlTitle`).
+    const title = crawlTitle(given.kind, given.title);
+    const file = title.startsWith(`${DOCUMENT_VIEWER} — `) ? given.title.replace(/\s[—-]\s(what its buttons do|field formats|required fields)\s*$/i, '').trim() : '';
+    const raw = title === given.title ? given : { ...given, title, content: file ? given.content.split(file).join('the document') : given.content };
     // The model's own “… requirements” rule: the code's “<Form> — required fields” is the one kept.
     if (raw.kind === 'rule' && !OWN_RULE.test(raw.title) && MODEL_REQUIREMENTS.test(raw.title)) continue;
     // The same topic as an entry the knowledge base has (“Practice members page” and “Practice member list page”):
